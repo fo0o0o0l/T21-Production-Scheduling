@@ -1,6 +1,9 @@
-"""Agent 消息与扰动事件数据仓储：记录合同网协商日志与三类扰动处理结果。
+"""Agent 通信日志与动态扰动事件数据访问仓储（Repository）。
 
-调用方：app/services/、app/api/_runtime_bridge.py、tests/test_repositories_and_app.py。
+【模块定位】
+- 管理 `agent_messages`（多智能体合同网 CFP/PROPOSE/ACCEPT 交互消息）和
+  `simulation_events`（新订单插单、设备故障、物料短缺三类异常扰动事件）两张历史追踪表。
+- 调用方：`app/api/_runtime_bridge.py`、`app/api/events.py`、后续成员 C 智能体模块、`tests/test_repositories_and_app.py`。
 """
 
 import json
@@ -12,11 +15,14 @@ from app.schemas import AgentMessageSchema, DisturbanceEventSchema
 
 
 class AgentEventRepository:
-    """Agent 消息与扰动事件仓储类（管理 agent_messages / simulation_events）；给协商日志落库、事件注入与测试调用。"""
+    """Agent 消息与扰动事件仓储类。
+
+    【给谁用】智能体协调器日志写入、异常事件注入接口、监控与协商历史前端页面。
+    """
 
     @staticmethod
     def _to_message_schema(row: AgentMessageModel) -> AgentMessageSchema:
-        """把消息 ORM 行反序列化为 AgentMessageSchema；仅供本类内部调用。"""
+        """私有转换器：把消息表 ORM 行（含 `payload_json` 字符串）反序列化为 `AgentMessageSchema`。"""
         return AgentMessageSchema(
             message_id=row.message_id,
             sender=row.sender,
@@ -29,8 +35,13 @@ class AgentEventRepository:
 
     @staticmethod
     def save_message(db: Session, message: AgentMessageSchema) -> AgentMessageSchema:
-        """保存或更新单条 Agent 通信消息；给单步 Agent 协商落库调用。"""
+        """持久化单条 Agent 合同网通信消息（若 `message_id` 已存在则幂等更新负载与时间）。
+
+        【调用方】单步 Agent 事件回调与单元测试。
+        """
+        # 步骤 1：把字典形式的 payload 序列化为非转义中文可读的 JSON 字符串
         payload_str = json.dumps(message.payload, ensure_ascii=False)
+        # 步骤 2：按 message_id 查重决定 INSERT 或 UPDATE，避免重复回放报主键/唯一键冲突
         row = db.scalar(
             select(AgentMessageModel).where(AgentMessageModel.message_id == message.message_id)
         )
@@ -48,13 +59,21 @@ class AgentEventRepository:
         else:
             row.payload_json = payload_str
             row.simulation_time = message.simulation_time
+        # 步骤 3：提交事务并回读返回标准 Schema
         db.commit()
         db.refresh(row)
         return AgentEventRepository._to_message_schema(row)
 
     @staticmethod
     def save_messages_bulk(db: Session, messages: list[AgentMessageSchema]) -> int:
-        """批量写入一轮合同网协商消息（单次 commit 提升性能）；给 _runtime_bridge.run_schedule 调用。"""
+        """批量写入一轮合同网协商产生的所有消息（全批仅执行一次 `db.commit()`）。
+
+        【为什么需要批量方法？】
+        单次全厂排程（15 个订单 ~ 60 道工序 × 每道工序 1 条 CFP + N 条 PROPOSE + 1 条 ACCEPT）
+        一次会产生上百条消息；若循环调用单条 `save_message` 会触发上百次 SQLite 磁盘 fsync 耗时过长，
+        使用批量方法合并在一次事务中提交，能把落库耗时压到几毫秒，保障 `<5s` 重调度指标。
+        【调用方】`_runtime_bridge.run_schedule`、`_runtime_bridge.inject_event_and_reschedule`。
+        """
         for msg in messages:
             payload_str = json.dumps(msg.payload, ensure_ascii=False)
             row = db.scalar(
@@ -85,7 +104,10 @@ class AgentEventRepository:
         message_type: MessageType | None = None,
         limit: int = 200,
     ) -> list[AgentMessageSchema]:
-        """按时间顺序检索 Agent 协商日志；给 GET /api/v1/simulation/overview 与前端协商中心调用。"""
+        """按写入先后顺序检索 Agent 协商日志，支持按关联任务与消息类型（CFP/PROPOSE/ACCEPT 等）筛选。
+
+        【调用方】`GET /api/v1/simulation/overview`、前端多智能体协同中心时间线。
+        """
         stmt = select(AgentMessageModel).order_by(AgentMessageModel.id.asc()).limit(limit)
         if task_id is not None:
             stmt = stmt.where(AgentMessageModel.task_id == task_id)
@@ -96,7 +118,7 @@ class AgentEventRepository:
 
     @staticmethod
     def _to_event_schema(row: SimulationEventModel) -> DisturbanceEventSchema:
-        """把扰动事件 ORM 行反序列化为 DisturbanceEventSchema；仅供本类内部调用。"""
+        """私有转换器：把扰动事件 ORM 行反序列化为强类型 `DisturbanceEventSchema`。"""
         return DisturbanceEventSchema(
             event_id=row.event_id,
             event_type=EventType(row.event_type),
@@ -111,7 +133,10 @@ class AgentEventRepository:
         event: DisturbanceEventSchema,
         reschedule_seconds: float = 0.0,
     ) -> DisturbanceEventSchema:
-        """保存或更新扰动事件及重调度墙钟耗时；给 _runtime_bridge.inject_event_and_reschedule 调用。"""
+        """保存或更新单条扰动事件记录，同时记录该事件引发重调度的真实耗时（秒）。
+
+        【调用方】`_runtime_bridge.inject_event_and_reschedule`、单元测试。
+        """
         payload_str = json.dumps(event.payload, ensure_ascii=False)
         row = db.scalar(
             select(SimulationEventModel).where(SimulationEventModel.event_id == event.event_id)
@@ -141,7 +166,10 @@ class AgentEventRepository:
         status: EventStatus,
         reschedule_seconds: float,
     ) -> DisturbanceEventSchema | None:
-        """回写扰动事件最终状态与耗时；给重调度完成回调与测试调用。"""
+        """局部回写指定扰动事件的最终处理状态与重调度耗时（若事件不存在返回 `None`）。
+
+        【调用方】异步重调度完成回调、单元测试。
+        """
         row = db.scalar(
             select(SimulationEventModel).where(SimulationEventModel.event_id == event_id)
         )
@@ -159,7 +187,10 @@ class AgentEventRepository:
         event_type: EventType | None = None,
         limit: int = 100,
     ) -> list[DisturbanceEventSchema]:
-        """按倒序查询历史扰动事件；给 GET /api/v1/events 路由调用。"""
+        """按主键倒序（最新注入的异常在最前）查询历史扰动事件列表，支持按类型过滤。
+
+        【调用方】`GET /api/v1/events`、前端调度控制台历史事件面板。
+        """
         stmt = select(SimulationEventModel).order_by(SimulationEventModel.id.desc()).limit(limit)
         if event_type is not None:
             stmt = stmt.where(SimulationEventModel.event_type == event_type.value)
