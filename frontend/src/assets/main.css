@@ -1,0 +1,73 @@
+/* 清爽明亮工业控制台全局样式表（浅灰白主底 + 深蓝侧边栏 + 纯白高对比卡片）
+ * 调用方：src/main.js。
+ */
+
+:root {
+  --t21-bg: #f5f7fa;
+  --t21-card: #ffffff;
+  --t21-sidebar: #1e293b;
+  --t21-sidebar-active: #2563eb;
+  --t21-border: #e2e8f0;
+  --t21-text: #0f172a;
+  --t21-muted: #64748b;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background-color: var(--t21-bg);
+  color: var(--t21-text);
+  font-family: "Microsoft YaHei", "PingFang SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+.t21-card {
+  background: var(--t21-card);
+  border: 1px solid var(--t21-border);
+  border-radius: 10px;
+  padding: 16px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+}
+
+.t21-section-title {
+  margin: 0 0 12px 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--t21-text);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.t21-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.t21-kpi-card {
+  background: var(--t21-card);
+  border: 1px solid var(--t21-border);
+  border-radius: 10px;
+  padding: 14px 16px;
+}
+
+.t21-kpi-label {
+  font-size: 12px;
+  color: var(--t21-muted);
+  margin-bottom: 6px;
+}
+
+.t21-kpi-value {
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--t21-text);
+}
