@@ -22,6 +22,7 @@ const chartRef = ref(null)
 let chartInstance = null
 let resizeObserver = null
 
+// 产品 A/B/C/D 固定配色表，方便在多设备甘特条上快速分辨合批减换型效果
 const productColors = {
   A: '#2563eb',
   B: '#059669',
@@ -29,6 +30,10 @@ const productColors = {
   D: '#7c3aed'
 }
 
+/**
+ * 重绘 ECharts 自定义甘特图；在组件挂载及 tasks/machines/扰动状态变化时由 watch 触发。
+ * 为什么用 type: 'custom'：可直接复用已有 ECharts，在一张图内叠加“故障红色阴影窗 + 琥珀换型段 + 加工主段 + 扰动红竖线”。
+ */
 function renderChart() {
   if (!chartInstance) return
   const machineIds = props.machines.length
@@ -110,6 +115,7 @@ function renderChart() {
         type: 'custom',
         silent: false,
         z: 1,
+        // 将仿真起止时间 [start, end] 通过 api.coord 换算为画布像素坐标，绘制红色半透明停机背景条
         renderItem: (params, api) => {
           const rowIdx = api.value(0)
           const start = api.coord([api.value(1), rowIdx])
@@ -137,6 +143,7 @@ function renderChart() {
         name: '生产任务',
         type: 'custom',
         z: 3,
+        // 双段矩形拼接：先画前置换型段（琥珀色），再紧贴绘制加工段（按产品着色，受扰动任务标红边框）
         renderItem: (params, api) => {
           const rowIdx = api.value(0)
           const startVal = api.value(1)
@@ -213,6 +220,7 @@ function renderChart() {
   chartInstance.setOption(option, true)
 }
 
+// 挂载时初始化 ECharts 并绑定 ResizeObserver，防止窗口缩放或侧栏变化后甘特图裁剪变形
 onMounted(() => {
   chartInstance = echarts.init(chartRef.value)
   renderChart()
@@ -220,11 +228,13 @@ onMounted(() => {
   resizeObserver.observe(chartRef.value)
 })
 
+// 卸载前释放监听与图表实例，防止内存泄漏
 onBeforeUnmount(() => {
   resizeObserver?.disconnect()
   chartInstance?.dispose()
 })
 
+// 监听外部传入的任务、设备故障窗与扰动变更，实时重绘
 watch(() => [props.tasks, props.machines, props.affectedTaskIds, props.disturbanceTime], renderChart, {
   deep: true
 })

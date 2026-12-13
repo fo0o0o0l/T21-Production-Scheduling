@@ -16,7 +16,7 @@ router = APIRouter(prefix="/api/v1/events", tags=["events"])
 
 
 class EventInjectRequest(BaseModel):
-    """前端实时扰动注入请求体。"""
+    """前端实时扰动注入请求体；给 POST /api/v1/events/inject 解析三类扰动参数使用。"""
 
     event_type: EventType
     event_time: float = Field(..., ge=0.0)
@@ -28,7 +28,7 @@ async def inject_event(
     request: EventInjectRequest,
     db: Session = Depends(get_db),
 ) -> ApiResponse[RescheduleComparisonSchema]:
-    """现场实时注入插单/设备故障/物料短缺事件，执行重调度并返回前后对比。"""
+    """现场注入三类扰动、实时重调度并推送对比帧；给前端 SchedulingConsoleView 扰动注入弹窗调用。"""
     comparison = runtime_bridge.inject_event_and_reschedule(
         db,
         event_type=request.event_type,
@@ -51,6 +51,6 @@ def list_events(
     limit: int = Query(default=100, ge=1, le=500),
     db: Session = Depends(get_db),
 ) -> ApiResponse[list[DisturbanceEventSchema]]:
-    """查询已记录的历史扰动事件列表。"""
+    """查询历史扰动事件记录；给前端 systemStore.fetchEvents 与事件追溯调用。"""
     events = AgentEventRepository.list_events(db, event_type=event_type, limit=limit)
     return ApiResponse(code=0, message="success", data=events)

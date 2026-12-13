@@ -16,7 +16,7 @@ router = APIRouter(prefix="/api/v1/experiments", tags=["experiments"])
 
 
 class ExperimentRunRequest(BaseModel):
-    """触发批量对照实验请求体。"""
+    """触发批量对照实验请求体；给 POST /api/v1/experiments/run 解析实验组号与种子使用。"""
 
     experiment_ids: list[str] | None = Field(default=None, description="指定实验组 ID 列表，为空运行默认全套")
     seed: int = 42
@@ -27,7 +27,7 @@ def run_experiments(
     payload: ExperimentRunRequest = ExperimentRunRequest(),
     db: Session = Depends(get_db),
 ) -> ApiResponse[list[ExperimentRecordSchema]]:
-    """运行同条件同随机种子对照实验并写入 SQLite。"""
+    """运行 FIFO vs GA+合同网对照实验并落库；给前端 ExperimentsView「运行对比实验」按钮调用。"""
     records = runtime_bridge.run_experiments(
         db,
         experiment_ids=payload.experiment_ids,
@@ -42,6 +42,6 @@ def list_experiment_results(
     algorithm: AlgorithmType | None = Query(default=None),
     db: Session = Depends(get_db),
 ) -> ApiResponse[list[ExperimentRecordSchema]]:
-    """查询对比实验持久化结果，支持按场景与算法筛选。"""
+    """查询持久化实验汇总明细（支持按场景与算法筛选）；给前端 ExperimentsView 页面加载调用。"""
     records = ExperimentRepository.list_records(db, scenario=scenario, algorithm=algorithm)
     return ApiResponse(code=0, message="success", data=records)

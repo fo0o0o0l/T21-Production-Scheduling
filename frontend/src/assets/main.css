@@ -2,6 +2,7 @@
  * 调用方：src/main.js。
  */
 
+/* 全局设计变量：定义清爽明亮工业控制台配色（浅灰白底 + 深蓝侧边栏 + 白色卡片） */
 :root {
   --t21-bg: #f5f7fa;
   --t21-card: #ffffff;
@@ -12,6 +13,7 @@
   --t21-muted: #64748b;
 }
 
+/* 统一样式重置，确保全屏控制台布局无意外边距与滚动条错位 */
 * {
   box-sizing: border-box;
 }
@@ -27,6 +29,7 @@ body,
   font-family: "Microsoft YaHei", "PingFang SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 
+/* 通用白底卡片容器：给全部 5 个视图页面与 RescheduleDiffPanel 共用 */
 .t21-card {
   background: var(--t21-card);
   border: 1px solid var(--t21-border);
@@ -35,6 +38,7 @@ body,
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
 }
 
+/* 卡片头部标题栏：左侧展示标题，右侧弹性放置操作按钮或状态徽章 */
 .t21-section-title {
   margin: 0 0 12px 0;
   font-size: 15px;
@@ -46,6 +50,7 @@ body,
   gap: 8px;
 }
 
+/* 自适应多列 KPI 指标网格：用于监控页、调度页与实验对比页核心指标卡 */
 .t21-kpi-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));

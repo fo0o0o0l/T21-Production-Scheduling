@@ -2,6 +2,7 @@
      调用方：src/router/index.js（/orders）。 -->
 <template>
   <div>
+    <!-- 订单列表与状态筛选/新建按钮 -->
     <div class="t21-card" style="margin-bottom: 16px">
       <div class="t21-section-title">
         <span>生产订单列表（{{ filteredOrders.length }} 条）</span>
@@ -27,6 +28,7 @@
       </el-table>
     </div>
 
+    <!-- 产品工艺路线 BOM 与序列相关换型矩阵展示 -->
     <div style="display: grid; grid-template-columns: 1.2fr 1fr; gap: 16px">
       <div class="t21-card">
         <h3 class="t21-section-title">产品工艺路线与技能/BOM 约束</h3>
@@ -54,6 +56,7 @@
       </div>
     </div>
 
+    <!-- 新建订单弹窗（提交到成员 C 的 POST /api/v1/orders 接口） -->
     <el-dialog v-model="dialogVisible" title="新建生产订单" width="420px">
       <el-form :model="form" label-width="95px">
         <el-form-item label="产品类型">
@@ -103,12 +106,14 @@ const form = reactive({
   due_time: 200
 })
 
+// 按下拉框选中的订单状态实时过滤订单表格；供 el-table 绑定
 const filteredOrders = computed(() => {
   const list = store.simulationState.orders || []
   if (!statusFilter.value) return list
   return list.filter((o) => o.status === statusFilter.value)
 })
 
+/** 提交新建订单请求；若成员 C 的 /orders 路由尚未合入 dev（返回 404），友好引导改用「插单扰动」体验。 */
 async function submitOrder() {
   try {
     await t21Api.createOrder({ ...form })

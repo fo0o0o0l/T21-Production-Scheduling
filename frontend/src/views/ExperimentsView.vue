@@ -2,6 +2,7 @@
      调用方：src/router/index.js（/experiments）。 -->
 <template>
   <div>
+    <!-- 顶部对照实验触发栏 -->
     <div class="t21-card" style="margin-bottom: 16px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px">
       <div style="display: flex; align-items: center; gap: 10px">
         <span style="font-weight: 700">对照实验控制台</span>
@@ -13,6 +14,7 @@
       </div>
     </div>
 
+    <!-- 实验组汇总统计卡（直接对齐任务书 >=15% / >=10% 验收标准） -->
     <div v-if="summaryStats" class="t21-kpi-grid">
       <div class="t21-kpi-card">
         <div class="t21-kpi-label">FIFO 平均按期交付率</div>
@@ -36,12 +38,14 @@
       </div>
     </div>
 
+    <!-- ECharts 分组柱状对比图 -->
     <div class="t21-card" style="margin-bottom: 16px">
       <h3 class="t21-section-title">各实验组核心指标对比图（ECharts）</h3>
       <el-empty v-if="!store.experimentRecords.length" description="暂无实验记录，请点击「运行对比实验并入库」" />
       <div v-else ref="chartRef" style="width: 100%; height: 320px"></div>
     </div>
 
+    <!-- 各实验组原始运行结果与自动断言明细表 -->
     <div class="t21-card">
       <div class="t21-section-title">
         <span>实验原始结果明细（共 {{ store.experimentRecords.length }} 条）</span>
@@ -80,6 +84,7 @@ const chartRef = ref(null)
 let chartInstance = null
 let resizeObserver = null
 
+// 按全部实验组汇总 FIFO 与 GA+合同网均值，并按第 1.3 节公式计算平均相对提升率
 const summaryStats = computed(() => {
   const rows = store.experimentRecords || []
   const fifo = rows.filter((r) => r.algorithm === 'FIFO')
@@ -100,6 +105,7 @@ const summaryStats = computed(() => {
   }
 })
 
+/** 绘制 FIFO vs GA+合同网交付率/利用率柱状对比图；由 loadResults、handleRunExperiments 与 watch 调用。 */
 function renderChart() {
   if (!chartRef.value) return
   if (!chartInstance) {
@@ -131,12 +137,14 @@ function renderChart() {
   )
 }
 
+/** 从后端加载历史实验记录并等待 DOM 就绪后绘制图表；在 onMounted 与「刷新实验结果」点击时调用。 */
 async function loadResults() {
   await store.fetchExperiments()
   await nextTick()
   renderChart()
 }
 
+/** 触发后端执行对照实验并刷新图表与明细表；由「运行对比实验并入库」按钮调用。 */
 async function handleRunExperiments() {
   try {
     await store.runExperiments(42)
@@ -148,13 +156,16 @@ async function handleRunExperiments() {
   }
 }
 
+// 挂载后立即读取历史实验数据
 onMounted(loadResults)
 
+// 销毁 ResizeObserver 与 ECharts 实例防止内存泄漏
 onBeforeUnmount(() => {
   resizeObserver?.disconnect()
   chartInstance?.dispose()
 })
 
+// 监听实验数据变化，确保异步加载后重绘柱状图
 watch(
   () => store.experimentRecords,
   async () => {

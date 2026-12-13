@@ -2,6 +2,7 @@
      调用方：src/router/index.js（/agents）。 -->
 <template>
   <div>
+    <!-- 上半区：四类实例化 Agent 状态卡片拓扑 -->
     <div class="t21-card" style="margin-bottom: 16px">
       <div class="t21-section-title">
         <span>四类实例化 Agent 运行状态（共 {{ store.agentStatuses.length }} 个）</span>
@@ -19,6 +20,7 @@
       </div>
     </div>
 
+    <!-- 下半区：合同网协商消息时间轴日志表（支持按原语筛选） -->
     <div class="t21-card">
       <div class="t21-section-title">
         <span>合同网协商消息日志（{{ filteredMessages.length }} 条）</span>
@@ -53,12 +55,14 @@ import { useSystemStore } from '@/stores/systemStore'
 const store = useSystemStore()
 const typeFilter = ref('')
 
+// 按消息类型下拉框过滤合同网协商记录；供日志表格绑定
 const filteredMessages = computed(() => {
   const list = store.agentMessages || []
   if (!typeFilter.value) return list
   return list.filter((m) => m.message_type === typeFilter.value)
 })
 
+/** 将 Agent 角色映射为标签配色；供上方 Agent 状态卡片绑定调用。 */
 function roleColor(role) {
   if (role === 'SCHEDULER') return 'primary'
   if (role === 'MATERIAL') return 'warning'
@@ -66,6 +70,7 @@ function roleColor(role) {
   return 'info'
 }
 
+/** 将合同网消息原语（ACCEPT/REJECT/PROPOSE 等）映射为语义配色；供消息表格调用。 */
 function msgTagType(type) {
   if (type === 'ACCEPT') return 'success'
   if (type === 'REJECT' || type === 'FAILURE') return 'danger'
