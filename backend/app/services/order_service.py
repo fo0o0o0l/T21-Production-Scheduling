@@ -1,6 +1,6 @@
-"""订单与基础产线资源业务编排服务。
+"""订单与基础产线资源业务编排服务：负责订单校验、状态流转与资源快照查询。
 
-遵循 api -> services -> repositories 分层边界，供基础 API 路由直接调用。
+调用方：app/api/orders.py、app/api/machines.py、tests/test_order_service.py。
 """
 
 from sqlalchemy.orm import Session

@@ -1,6 +1,6 @@
-"""项目全局配置管理。
+"""项目全局配置管理：从根目录 .env 加载配置并解析 SQLite 绝对路径。
 
-统一从仓库根目录 .env 加载配置，并将相对路径的 SQLite URL 稳定解析到仓库 data/ 目录。
+调用方：app/database/session.py、app/main.py、scripts/init_database.py。
 """
 
 from functools import lru_cache

@@ -1,4 +1,7 @@
-"""物料与在途补货计划公共 Schema。"""
+"""物料与在途补货计划公共 Schema。
+
+调用方：app/database/repositories/resource_repo.py、simulation/、agents/、algorithms/。
+"""
 
 from pydantic import BaseModel, ConfigDict, Field
 

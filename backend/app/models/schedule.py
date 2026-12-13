@@ -1,4 +1,7 @@
-"""生产任务、调度方案主表与方案明细 ORM 模型。"""
+"""生产任务、调度方案主表与甘特明细 ORM 模型（production_tasks / schedule_plans / schedule_details）。
+
+调用方：app/database/repositories/schedule_repo.py。
+"""
 
 from sqlalchemy import Boolean, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column

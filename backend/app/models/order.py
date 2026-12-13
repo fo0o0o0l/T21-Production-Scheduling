@@ -1,4 +1,7 @@
-"""订单 ORM 模型。"""
+"""订单 ORM 模型（映射 orders 表）。
+
+调用方：app/database/repositories/order_repo.py、scripts/init_database.py。
+"""
 
 from sqlalchemy import Float, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column

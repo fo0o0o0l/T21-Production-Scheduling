@@ -1,6 +1,6 @@
 """项目全局统一枚举、Agent ID 约定及核心常量。
 
-所有模块必须从本文件导入枚举，禁止在业务代码中手写状态字符串。
+调用方：全系统各模块（schemas/、models/、repositories/、services/、simulation/、agents/、algorithms/、api/）。
 """
 
 from enum import Enum

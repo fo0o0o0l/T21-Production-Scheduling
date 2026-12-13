@@ -1,4 +1,7 @@
-"""扰动事件与注入结果公共 Schema。"""
+"""扰动事件与注入结果公共 Schema。
+
+调用方：app/api/events.py、app/database/repositories/agent_event_repo.py、simulation/、algorithms/。
+"""
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.core.constants import EventStatus, EventType

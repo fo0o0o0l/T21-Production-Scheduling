@@ -1,7 +1,6 @@
-"""T21 后端 FastAPI 主入口。
+"""T21 后端 FastAPI 主入口：负责生命周期建表、CORS、统一异常处理与路由自动挂载。
 
-负责应用生命周期初始化（自动建表）、CORS 跨域配置、
-统一 ApiResponse 异常处理及零冲突自动挂载 app/api/ 下各模块路由。
+调用方：uvicorn 启动入口（app.main:app）、tests/test_repositories_and_app.py、tests/test_api.py。
 """
 
 from collections.abc import AsyncIterator

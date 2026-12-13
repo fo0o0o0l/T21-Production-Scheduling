@@ -1,4 +1,7 @@
-"""物料库存与在途补货计划 ORM 模型。"""
+"""物料库存与在途补货计划 ORM 模型（materials / material_arrivals）。
+
+调用方：app/database/repositories/resource_repo.py、scripts/init_database.py。
+"""
 
 from sqlalchemy import Float, ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column

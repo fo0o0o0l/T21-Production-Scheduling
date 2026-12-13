@@ -1,6 +1,6 @@
-"""T21 SQLite 数据库初始化与基准数据写入脚本。
+"""T21 SQLite 数据库初始化脚本：创建 15 张表并幂等写入基准算例。
 
-自动建齐 15 张业务表，并将 benchmark_case.json 幂等写入数据库。
+调用方：手动命令行初始化、backend/tests/test_core_contracts.py 等测试脚本。
 """
 
 from __future__ import annotations

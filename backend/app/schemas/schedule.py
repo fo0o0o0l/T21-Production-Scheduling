@@ -1,4 +1,7 @@
-"""调度任务、目标指标、约束断言、Pareto 前沿、仿真快照及重调度对比公共 Schema。"""
+"""调度任务、目标指标、约束断言、Pareto 前沿、仿真快照及重调度对比公共 Schema。
+
+调用方：app/api/simulation.py、scheduling.py、events.py、simulation/、algorithms/、repositories/。
+"""
 
 from pydantic import BaseModel, ConfigDict, Field
 from app.core.constants import AlgorithmType, TaskStatus

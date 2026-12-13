@@ -1,4 +1,7 @@
-"""跨模块通用基础 Schema。"""
+"""跨模块通用基础 Schema（ApiResponse、TimeWindow、ChangeoverRule）。
+
+调用方：app/main.py、app/api/*、app/database/repositories/*、app/algorithms/*。
+"""
 
 from typing import Generic, TypeVar
 from pydantic import BaseModel, ConfigDict, Field, model_validator

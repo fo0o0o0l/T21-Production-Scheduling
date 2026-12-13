@@ -1,4 +1,7 @@
-"""设备与设备-工序能力映射 ORM 模型。"""
+"""设备与设备-工序能力映射 ORM 模型（machines / machine_processes）。
+
+调用方：app/database/repositories/resource_repo.py、scripts/init_database.py。
+"""
 
 from sqlalchemy import Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column

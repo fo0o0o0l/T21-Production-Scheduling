@@ -1,4 +1,7 @@
-"""对比实验结果持久化 ORM 模型。"""
+"""对比实验结果持久化 ORM 模型（映射 experiment_results 表）。
+
+调用方：app/database/repositories/experiment_repo.py。
+"""
 
 from sqlalchemy import Boolean, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column

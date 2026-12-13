@@ -1,4 +1,7 @@
-"""对比实验结果数据仓储。"""
+"""对比实验结果数据仓储：批量写入与筛选 20+ 组对比实验指标。
+
+调用方：app/services/experiment_service.py、app/api/_runtime_bridge.py、tests/test_repositories_and_app.py。
+"""
 
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
