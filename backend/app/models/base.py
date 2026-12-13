@@ -1,4 +1,7 @@
-"""SQLAlchemy 2.x 声明式基类与通用时间戳混入。"""
+"""SQLAlchemy 2.x 声明式基类与通用时间戳混入。
+
+调用方：backend/app/models/*.py、backend/app/database/session.py。
+"""
 
 from datetime import datetime, timezone
 from sqlalchemy import DateTime

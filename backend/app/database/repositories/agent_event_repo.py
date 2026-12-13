@@ -1,4 +1,7 @@
-"""Agent 协商消息与扰动事件数据仓储。"""
+"""Agent 消息与扰动事件数据仓储：记录合同网协商日志与三类扰动处理结果。
+
+调用方：app/services/、app/api/_runtime_bridge.py、tests/test_repositories_and_app.py。
+"""
 
 import json
 from sqlalchemy import select

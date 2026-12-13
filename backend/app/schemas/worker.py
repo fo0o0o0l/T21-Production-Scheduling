@@ -1,4 +1,7 @@
-"""人员资源公共 Schema。"""
+"""人员资源公共 Schema。
+
+调用方：app/database/repositories/resource_repo.py、simulation/、agents/、algorithms/。
+"""
 
 from pydantic import BaseModel, ConfigDict, Field
 from app.core.constants import WorkerStatus

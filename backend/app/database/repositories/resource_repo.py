@@ -1,4 +1,7 @@
-"""设备、工序路线、换型矩阵、物料及人员资源仓储。"""
+"""产线资源数据仓储：读取与更新设备、工艺路线、换型规则、物料及人员。
+
+调用方：app/services/order_service.py、app/api/_runtime_bridge.py、tests/test_repositories_and_app.py。
+"""
 
 import json
 from typing import Any

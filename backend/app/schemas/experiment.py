@@ -1,4 +1,7 @@
-"""批量实验配置与结果持久化公共 Schema。"""
+"""批量实验配置与结果持久化公共 Schema。
+
+调用方：app/api/experiments.py、app/database/repositories/experiment_repo.py、experiments/。
+"""
 
 from pydantic import BaseModel, ConfigDict, Field
 from app.core.constants import AlgorithmType

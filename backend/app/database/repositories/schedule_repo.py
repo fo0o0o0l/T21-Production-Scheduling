@@ -1,4 +1,7 @@
-"""调度方案、甘特明细及生产任务仓储。"""
+"""调度方案与任务数据仓储：持久化调度主表、甘特明细及 Pareto 前沿。
+
+调用方：app/services/scheduling_service.py、app/api/_runtime_bridge.py、tests/test_repositories_and_app.py。
+"""
 
 import json
 from sqlalchemy import delete, select

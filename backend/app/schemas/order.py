@@ -1,4 +1,7 @@
-"""订单公共 Pydantic Schema。"""
+"""订单公共 Pydantic Schema。
+
+调用方：app/api/orders.py、app/services/order_service.py、simulation/、algorithms/、scripts/generate_data.py。
+"""
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.core.constants import OrderStatus

@@ -1,7 +1,6 @@
-"""项目统一业务异常定义。
+"""项目统一业务异常定义：统一封装可控错误码与 HTTP 状态码。
 
-所有 Service、Repository 与 API 层抛出的可控业务错误均应继承自 AppError，
-由 FastAPI 全局异常处理器统一转换为标准 ApiResponse JSON，严禁向外泄露堆栈。
+调用方：app/main.py（异常拦截）、repositories/、services/、api/。
 """
 
 

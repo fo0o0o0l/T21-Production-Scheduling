@@ -1,4 +1,7 @@
-"""SQLAlchemy 数据库连接引擎、会话工厂与建表工具。"""
+"""SQLAlchemy 数据库连接引擎、会话工厂与建表工具。
+
+调用方：app/main.py（lifespan 建表与 get_db 注入）、scripts/init_database.py。
+"""
 
 from collections.abc import Generator
 from pathlib import Path

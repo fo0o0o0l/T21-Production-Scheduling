@@ -1,4 +1,7 @@
-"""设备资源公共 Schema。"""
+"""设备资源公共 Schema。
+
+调用方：app/api/machines.py、app/database/repositories/resource_repo.py、simulation/、agents/、algorithms/。
+"""
 
 from pydantic import BaseModel, ConfigDict, Field
 from app.core.constants import MachineStatus

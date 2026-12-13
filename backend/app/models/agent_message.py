@@ -1,4 +1,7 @@
-"""多 Agent 通信消息持久化 ORM 模型。"""
+"""多 Agent 通信消息持久化 ORM 模型（映射 agent_messages 表）。
+
+调用方：app/database/repositories/agent_event_repo.py。
+"""
 
 from sqlalchemy import Float, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column

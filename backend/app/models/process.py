@@ -1,4 +1,7 @@
-"""工序字典、产品工艺路线与序列相关换型规则 ORM 模型。"""
+"""工序字典、产品工艺路线与换型规则 ORM 模型（processes / product_routes / changeover_rules）。
+
+调用方：app/database/repositories/resource_repo.py、scripts/init_database.py。
+"""
 
 from sqlalchemy import Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column

@@ -1,8 +1,6 @@
-"""T21 固定基准算例生成器。
+"""T21 固定基准算例生成器：生成 8 设备/3 工序/4 产品/15 订单及示例扰动 JSON。
 
-生成包含 >=8 台设备、3 道工序、4 种产品、非对称序列相关换型矩阵、
-物料及在途补货、多技能人员、15 个初始订单与 3 类示例扰动事件的标准算例。
-默认输出至 data/generated/benchmark_case.json。
+调用方：手动命令行运行、scripts/init_database.py、backend/tests/conftest.py。
 """
 
 from __future__ import annotations

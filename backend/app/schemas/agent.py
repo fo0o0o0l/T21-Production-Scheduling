@@ -1,4 +1,7 @@
-"""多 Agent 通信与合同网协商公共 Schema。"""
+"""多 Agent 通信与合同网协商公共 Schema。
+
+调用方：app/api/agents.py、app/database/repositories/agent_event_repo.py、agents/。
+"""
 
 from pydantic import BaseModel, ConfigDict, Field
 from app.core.constants import AgentRole, MessageType

@@ -1,4 +1,7 @@
-"""订单数据访问仓储。"""
+"""订单数据访问仓储：封装 orders 表读写与自动编号生成。
+
+调用方：app/services/order_service.py、app/api/_runtime_bridge.py、tests/test_repositories_and_app.py。
+"""
 
 import re
 from sqlalchemy import select

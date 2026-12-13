@@ -1,4 +1,7 @@
-"""仿真扰动事件持久化 ORM 模型。"""
+"""仿真扰动事件持久化 ORM 模型（映射 simulation_events 表）。
+
+调用方：app/database/repositories/agent_event_repo.py。
+"""
 
 from sqlalchemy import Float, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column

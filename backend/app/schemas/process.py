@@ -1,4 +1,7 @@
-"""工序与产品工艺路线公共 Schema。"""
+"""工序与产品工艺路线公共 Schema。
+
+调用方：app/database/repositories/resource_repo.py、simulation/、algorithms/、scripts/generate_data.py。
+"""
 
 from pydantic import BaseModel, ConfigDict, Field
 

@@ -1,4 +1,7 @@
-"""人员资源 ORM 模型。"""
+"""人员资源 ORM 模型（映射 workers 表）。
+
+调用方：app/database/repositories/resource_repo.py、scripts/init_database.py。
+"""
 
 from sqlalchemy import Float, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
