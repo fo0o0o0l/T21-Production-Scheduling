@@ -1,0 +1,320 @@
+<!-- 4. 智能调度与实时重调度控制台（核心演示页：算法触发、10项约束断言、ECharts甘特图、Pareto交互与三类扰动实时重调度对比）
+     调用方：src/router/index.js（/scheduling）。 -->
+<template>
+  <div>
+    <!-- 顶部调度与扰动操作栏 -->
+    <div class="t21-card" style="margin-bottom: 16px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px">
+      <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
+        <span style="font-weight: 700">调度算法：</span>
+        <el-select v-model="selectedAlgorithm" style="width: 220px">
+          <el-option label="GA_CONTRACT_NET（多目标协同）" value="GA_CONTRACT_NET" />
+          <el-option label="NSGA2（多目标前沿）" value="NSGA2" />
+          <el-option label="HEURISTIC（交期+换型启发式）" value="HEURISTIC" />
+          <el-option label="FIFO（规则基准）" value="FIFO" />
+        </el-select>
+        <el-button type="primary" :loading="store.loading" @click="handleRunSchedule">生成并下发调度方案</el-button>
+      </div>
+
+      <div style="display: flex; gap: 8px; flex-wrap: wrap">
+        <el-button type="warning" plain @click="openDisturbance('NEW_ORDER')">+ 注入插单</el-button>
+        <el-button type="danger" plain @click="openDisturbance('MACHINE_FAILURE')">+ 注入设备故障</el-button>
+        <el-button type="info" plain @click="openDisturbance('MATERIAL_SHORTAGE')">+ 注入物料短缺</el-button>
+      </div>
+    </div>
+
+    <!-- KPI 指标卡 -->
+    <div v-if="displayedObjectives" class="t21-kpi-grid">
+      <div class="t21-kpi-card">
+        <div class="t21-kpi-label">按期交付率</div>
+        <div class="t21-kpi-value" style="color: #2563eb">{{ displayedObjectives.on_time_delivery_rate }}%</div>
+      </div>
+      <div class="t21-kpi-card">
+        <div class="t21-kpi-label">设备利用率</div>
+        <div class="t21-kpi-value" style="color: #059669">{{ displayedObjectives.machine_utilization }}%</div>
+      </div>
+      <div class="t21-kpi-card">
+        <div class="t21-kpi-label">换型次数 / 换型总耗时</div>
+        <div class="t21-kpi-value">{{ displayedObjectives.changeover_count }} 次 / {{ displayedObjectives.total_setup_time }} 分</div>
+      </div>
+      <div class="t21-kpi-card">
+        <div class="t21-kpi-label">最大完工时间 / 算法耗时</div>
+        <div class="t21-kpi-value">{{ displayedObjectives.makespan }} 分 / {{ store.currentSchedule.runtime_seconds }} s</div>
+      </div>
+    </div>
+
+    <!-- 10 项约束自动断言徽章面板 -->
+    <div v-if="store.currentSchedule" class="t21-card" style="margin-bottom: 16px">
+      <div class="t21-section-title">
+        <span>硬约束自动断言检验报告（10 项校验）</span>
+        <el-tag :type="store.currentSchedule.assert_passed ? 'success' : 'danger'" effect="dark">
+          {{ store.currentSchedule.assert_passed ? '10/10 自动断言通过 · 约束违反率 0%' : '存在约束违反' }}
+        </el-tag>
+      </div>
+      <div style="display: flex; flex-wrap: wrap; gap: 8px">
+        <el-tag
+          v-for="rule in constraintRules"
+          :key="rule.id"
+          :type="violatedRuleSet.has(rule.id) ? 'danger' : 'success'"
+          effect="light"
+        >
+          {{ violatedRuleSet.has(rule.id) ? '✗' : '✓' }} {{ rule.id }} {{ rule.name }}
+        </el-tag>
+      </div>
+    </div>
+
+    <!-- 产线甘特图 -->
+    <div class="t21-card" style="margin-bottom: 16px">
+      <div class="t21-section-title">
+        <span>
+          产线调度甘特图（方案 {{ store.currentSchedule?.schedule_id || '未生成' }}
+          <template v-if="store.activeParetoPointId"> · 预览 Pareto 解 {{ store.activeParetoPointId }}</template>）
+        </span>
+        <div style="display: flex; gap: 8px; align-items: center; font-size: 12px; color: #64748b">
+          <span>色块：A蓝 / B绿 / C橙 / D紫 | 琥珀前置段：换型 | 红框阴影：故障窗</span>
+          <el-button v-if="store.activeParetoPointId" size="small" @click="store.activeParetoPointId = null">
+            恢复推荐最优解
+          </el-button>
+        </div>
+      </div>
+      <el-empty v-if="!displayedTasks.length" description="请点击上方「生成并下发调度方案」查看产线甘特图" />
+      <GanttChart
+        v-else
+        :tasks="displayedTasks"
+        :machines="store.simulationState.machines"
+        :affected-task-ids="store.lastComparison?.affected_task_ids || []"
+        :disturbance-time="store.lastComparison?.event?.event_time ?? null"
+        :height="360"
+      />
+    </div>
+
+    <!-- Pareto 前沿交互图 -->
+    <div v-if="store.currentSchedule?.pareto_front?.length" class="t21-card">
+      <div class="t21-section-title">
+        <span>多目标优化 Pareto 前沿（点击散点可即时预览不同权衡解）</span>
+        <el-tag type="info">共 {{ store.currentSchedule.pareto_front.length }} 个非支配解</el-tag>
+      </div>
+      <ParetoChart
+        :points="store.currentSchedule.pareto_front"
+        :active-point-id="store.activeParetoPointId"
+        @select-point="handleSelectPareto"
+      />
+    </div>
+
+    <!-- 重调度前后对比面板 -->
+    <RescheduleDiffPanel :comparison="store.lastComparison" />
+
+    <!-- 现场实时扰动参数注入弹窗 -->
+    <el-dialog v-model="disturbDialogVisible" :title="`实时注入扰动：${disturbTitle}`" width="460px">
+      <el-form label-width="115px">
+        <el-form-item label="触发仿真分钟">
+          <el-input-number v-model="disturbForm.event_time" :min="0" :step="10" />
+        </el-form-item>
+
+        <template v-if="disturbForm.event_type === 'NEW_ORDER'">
+          <el-form-item label="插单编号">
+            <el-input v-model="disturbForm.order_id" />
+          </el-form-item>
+          <el-form-item label="产品类型">
+            <el-select v-model="disturbForm.product_type" style="width: 100%">
+              <el-option v-for="p in ['A', 'B', 'C', 'D']" :key="p" :label="`产品 ${p}`" :value="p" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="批量 / 优先级">
+            <div style="display: flex; gap: 8px">
+              <el-input-number v-model="disturbForm.quantity" :min="1" :max="50" />
+              <el-input-number v-model="disturbForm.priority" :min="1" :max="3" />
+            </div>
+          </el-form-item>
+          <el-form-item label="要求交期(分)">
+            <el-input-number v-model="disturbForm.due_time" :min="20" :step="20" />
+          </el-form-item>
+        </template>
+
+        <template v-if="disturbForm.event_type === 'MACHINE_FAILURE'">
+          <el-form-item label="故障设备">
+            <el-select v-model="disturbForm.machine_id" style="width: 100%">
+              <el-option
+                v-for="m in store.simulationState.machines"
+                :key="m.machine_id"
+                :label="`${m.machine_id} (${m.machine_type})`"
+                :value="m.machine_id"
+              />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="故障结束(分)">
+            <el-input-number v-model="disturbForm.down_end" :min="disturbForm.event_time + 10" :step="15" />
+          </el-form-item>
+          <el-form-item label="故障原因">
+            <el-input v-model="disturbForm.reason" />
+          </el-form-item>
+        </template>
+
+        <template v-if="disturbForm.event_type === 'MATERIAL_SHORTAGE'">
+          <el-form-item label="短缺物料">
+            <el-select v-model="disturbForm.material_id" style="width: 100%">
+              <el-option
+                v-for="mat in store.simulationState.materials"
+                :key="mat.material_id"
+                :label="`${mat.material_id} (${mat.material_name})`"
+                :value="mat.material_id"
+              />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="库存缺口数量">
+            <el-input-number v-model="disturbForm.shortage_qty" :min="5" :step="5" />
+          </el-form-item>
+          <el-form-item label="补货到达(分)">
+            <el-input-number v-model="disturbForm.restock_time" :min="disturbForm.event_time + 5" :step="10" />
+          </el-form-item>
+          <el-form-item label="补货数量">
+            <el-input-number v-model="disturbForm.restock_qty" :min="5" :step="5" />
+          </el-form-item>
+        </template>
+      </el-form>
+      <template #footer>
+        <el-button @click="disturbDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="store.loading" @click="submitDisturbance">立即注入并实时重调度</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<script setup>
+import { computed, reactive, ref } from 'vue'
+import { ElMessage } from 'element-plus'
+import GanttChart from '@/components/GanttChart.vue'
+import ParetoChart from '@/components/ParetoChart.vue'
+import RescheduleDiffPanel from '@/components/RescheduleDiffPanel.vue'
+import { useSystemStore } from '@/stores/systemStore'
+
+const store = useSystemStore()
+const selectedAlgorithm = ref('GA_CONTRACT_NET')
+const disturbDialogVisible = ref(false)
+let orderCounter = 16
+
+const disturbForm = reactive({
+  event_type: 'NEW_ORDER',
+  event_time: 75,
+  order_id: 'O016',
+  product_type: 'B',
+  quantity: 10,
+  priority: 3,
+  due_time: 210,
+  machine_id: 'M002',
+  down_end: 135,
+  reason: 'spindle_overheat',
+  material_id: 'MAT001',
+  shortage_qty: 20,
+  restock_time: 145,
+  restock_qty: 35
+})
+
+const constraintRules = [
+  { id: 'C01', name: '设备无重叠' },
+  { id: 'C02', name: '工艺路线顺序' },
+  { id: 'C03', name: '释放与前序' },
+  { id: 'C04', name: '设备工艺能力' },
+  { id: 'C05', name: '物料齐套时间' },
+  { id: 'C06', name: '人员技能不冲突' },
+  { id: 'C07', name: '已完成任务锁定' },
+  { id: 'C08', name: '在制中断规则' },
+  { id: 'C09', name: '故障窗禁排' },
+  { id: 'C10', name: '时长合法性' }
+]
+
+const violatedRuleSet = computed(() => {
+  return new Set((store.currentSchedule?.violations || []).map((v) => v.rule_id))
+})
+
+const activeParetoPoint = computed(() => {
+  if (!store.activeParetoPointId || !store.currentSchedule?.pareto_front) return null
+  return store.currentSchedule.pareto_front.find((p) => p.point_id === store.activeParetoPointId) || null
+})
+
+const displayedTasks = computed(() => {
+  if (activeParetoPoint.value) return activeParetoPoint.value.tasks
+  return store.currentSchedule?.tasks || []
+})
+
+const displayedObjectives = computed(() => {
+  if (activeParetoPoint.value) return activeParetoPoint.value.objectives
+  return store.currentSchedule?.objective_values || null
+})
+
+const disturbTitle = computed(() => {
+  if (disturbForm.event_type === 'NEW_ORDER') return '紧急插单'
+  if (disturbForm.event_type === 'MACHINE_FAILURE') return '设备故障'
+  return '物料短缺'
+})
+
+async function handleRunSchedule() {
+  try {
+    const res = await store.runScheduling(selectedAlgorithm.value, 42)
+    ElMessage.success(`调度完成（${res.schedule_id}），耗时 ${res.runtime_seconds} 秒`)
+  } catch (err) {
+    ElMessage.error(err.message)
+  }
+}
+
+function handleSelectPareto(point) {
+  store.activeParetoPointId = point.point_id
+  ElMessage.info(`已切换预览 Pareto 方案 ${point.point_id}`)
+}
+
+function openDisturbance(type) {
+  disturbForm.event_type = type
+  disturbForm.event_time = Math.max(40, Math.round(store.simulationState.simulation_time) + 15)
+  if (type === 'NEW_ORDER') {
+    disturbForm.order_id = `O0${orderCounter}`
+    disturbForm.due_time = disturbForm.event_time + 135
+  } else if (type === 'MACHINE_FAILURE') {
+    disturbForm.down_end = disturbForm.event_time + 60
+  } else {
+    disturbForm.restock_time = disturbForm.event_time + 40
+  }
+  disturbDialogVisible.value = true
+}
+
+async function submitDisturbance() {
+  let payload = {}
+  if (disturbForm.event_type === 'NEW_ORDER') {
+    payload = {
+      order: {
+        order_id: disturbForm.order_id,
+        product_type: disturbForm.product_type,
+        quantity: disturbForm.quantity,
+        priority: disturbForm.priority,
+        release_time: disturbForm.event_time,
+        due_time: disturbForm.due_time
+      }
+    }
+    orderCounter += 1
+  } else if (disturbForm.event_type === 'MACHINE_FAILURE') {
+    payload = {
+      machine_id: disturbForm.machine_id,
+      down_start: disturbForm.event_time,
+      down_end: disturbForm.down_end,
+      reason: disturbForm.reason
+    }
+  } else {
+    payload = {
+      material_id: disturbForm.material_id,
+      shortage_qty: disturbForm.shortage_qty,
+      restock_time: disturbForm.restock_time,
+      restock_qty: disturbForm.restock_qty
+    }
+  }
+
+  try {
+    const cmp = await store.injectDisturbance({
+      event_type: disturbForm.event_type,
+      event_time: disturbForm.event_time,
+      payload
+    })
+    disturbDialogVisible.value = false
+    ElMessage.success(`重调度完成，真实耗时 ${cmp.reschedule_seconds} 秒`)
+  } catch (err) {
+    ElMessage.error(err.message)
+  }
+}
+</script>

@@ -1,0 +1,200 @@
+"""成员 E 核心 FastAPI 路由、实时重调度与 WebSocket 集成测试。
+
+调用方：pytest 测试套件（tests/test_api.py）。
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+from fastapi.testclient import TestClient
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+if str(PROJECT_ROOT / "scripts") not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
+
+import app.api.simulation as simulation_api
+from app.api._runtime_bridge import runtime_bridge
+from app.database.session import get_db
+from app.main import create_app
+from app.models import Base
+from app.schemas import BenchmarkCaseSchema
+from init_database import seed_benchmark_data
+
+
+@pytest.fixture()
+def api_client(benchmark_case: BenchmarkCaseSchema, monkeypatch: pytest.MonkeyPatch):
+    """构造挂载真实基准数据与内存 SQLite 的隔离 FastAPI TestClient。"""
+    mem_engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(bind=mem_engine)
+    TestingSession = sessionmaker(bind=mem_engine, autocommit=False, autoflush=False)
+
+    with TestingSession() as seed_db:
+        seed_benchmark_data(seed_db, benchmark_case)
+        runtime_bridge._schedule_seq = 0
+        runtime_bridge._event_seq = 0
+        runtime_bridge._msg_seq = 0
+        runtime_bridge.reset(seed_db)
+
+    def _override_get_db():
+        session = TestingSession()
+        try:
+            yield session
+        finally:
+            session.close()
+
+    monkeypatch.setattr(simulation_api, "SessionLocal", TestingSession)
+    app = create_app()
+    app.dependency_overrides[get_db] = _override_get_db
+
+    try:
+        with TestClient(app) as client:
+            yield client
+    finally:
+        mem_engine.dispose()
+
+
+def test_simulation_lifecycle_and_overview(api_client: TestClient) -> None:
+    state_resp = api_client.get("/api/v1/simulation/state")
+    assert state_resp.status_code == 200
+    assert state_resp.json()["data"]["simulation_time"] == 0.0
+    assert len(state_resp.json()["data"]["machines"]) == 8
+
+    overview_resp = api_client.get("/api/v1/simulation/overview")
+    assert overview_resp.status_code == 200
+    overview = overview_resp.json()["data"]
+    assert overview["data_mode"] == "adapter_preview"
+    assert len(overview["agent_statuses"]) >= 10
+
+    start_resp = api_client.post("/api/v1/simulation/start", json={"seed": 42, "step_minutes": 10.0})
+    assert start_resp.status_code == 200
+    assert start_resp.json()["data"]["simulation_time"] == 10.0
+
+    step_resp = api_client.post("/api/v1/simulation/step", json={"delta_minutes": 15.0})
+    assert step_resp.status_code == 200
+    assert step_resp.json()["data"]["simulation_time"] == 25.0
+
+    stop_resp = api_client.post("/api/v1/simulation/stop")
+    assert stop_resp.status_code == 200
+
+    reset_resp = api_client.post("/api/v1/simulation/reset")
+    assert reset_resp.status_code == 200
+    assert reset_resp.json()["data"]["simulation_time"] == 0.0
+
+
+def test_scheduling_fifo_ga_and_pareto(api_client: TestClient) -> None:
+    fifo_resp = api_client.post("/api/v1/scheduling/run", json={"algorithm": "FIFO", "seed": 42})
+    assert fifo_resp.status_code == 200
+    fifo_data = fifo_resp.json()["data"]
+    assert fifo_data["assert_passed"] is True
+    assert fifo_data["violations"] == []
+
+    ga_resp = api_client.post("/api/v1/scheduling/run", json={"algorithm": "GA_CONTRACT_NET", "seed": 42})
+    assert ga_resp.status_code == 200
+    ga_data = ga_resp.json()["data"]
+    assert ga_data["assert_passed"] is True
+    assert len(ga_data["tasks"]) == 45
+    assert len(ga_data["pareto_front"]) >= 1
+
+    # 智能优化在基准算例上应保持更高或更优目标
+    assert ga_data["objective_values"]["on_time_delivery_rate"] >= fifo_data["objective_values"]["on_time_delivery_rate"]
+
+    sid = ga_data["schedule_id"]
+    detail_resp = api_client.get(f"/api/v1/scheduling/{sid}")
+    assert detail_resp.status_code == 200
+    assert detail_resp.json()["data"]["schedule_id"] == sid
+
+    pareto_resp = api_client.get(f"/api/v1/scheduling/{sid}/pareto")
+    assert pareto_resp.status_code == 200
+    assert len(pareto_resp.json()["data"]) >= 1
+
+
+def test_events_inject_three_disturbances_under_5s(api_client: TestClient) -> None:
+    api_client.post("/api/v1/scheduling/run", json={"algorithm": "GA_CONTRACT_NET", "seed": 42})
+
+    # 1. 插单扰动
+    r1 = api_client.post(
+        "/api/v1/events/inject",
+        json={
+            "event_type": "NEW_ORDER",
+            "event_time": 40.0,
+            "payload": {
+                "order": {
+                    "order_id": "O016",
+                    "product_type": "B",
+                    "quantity": 10,
+                    "priority": 3,
+                    "release_time": 40.0,
+                    "due_time": 175.0,
+                }
+            },
+        },
+    )
+    assert r1.status_code == 200
+    d1 = r1.json()["data"]
+    assert d1["reschedule_seconds"] <= 5.0
+    assert d1["after_schedule"]["assert_passed"] is True
+    assert "on_time_diff" in d1["delta_metrics"]
+
+    # 2. 设备故障扰动
+    r2 = api_client.post(
+        "/api/v1/events/inject",
+        json={
+            "event_type": "MACHINE_FAILURE",
+            "event_time": 75.0,
+            "payload": {"machine_id": "M002", "down_start": 75.0, "down_end": 135.0, "reason": "fault"},
+        },
+    )
+    assert r2.status_code == 200
+    d2 = r2.json()["data"]
+    assert d2["reschedule_seconds"] <= 5.0
+    assert d2["after_schedule"]["assert_passed"] is True
+
+    # 3. 物料短缺扰动
+    r3 = api_client.post(
+        "/api/v1/events/inject",
+        json={
+            "event_type": "MATERIAL_SHORTAGE",
+            "event_time": 95.0,
+            "payload": {"material_id": "MAT001", "shortage_qty": 20.0, "restock_time": 140.0, "restock_qty": 35.0},
+        },
+    )
+    assert r3.status_code == 200
+    d3 = r3.json()["data"]
+    assert d3["reschedule_seconds"] <= 5.0
+    assert d3["after_schedule"]["assert_passed"] is True
+
+    list_resp = api_client.get("/api/v1/events")
+    assert list_resp.status_code == 200
+    assert len(list_resp.json()["data"]) == 3
+
+
+def test_experiments_run_and_filter(api_client: TestClient) -> None:
+    run_resp = api_client.post("/api/v1/experiments/run", json={"experiment_ids": ["EXP001", "EXP003"], "seed": 42})
+    assert run_resp.status_code == 200
+    records = run_resp.json()["data"]
+    assert len(records) == 4
+    assert all(r["assert_passed"] is True for r in records)
+
+    res_resp = api_client.get("/api/v1/experiments/results", params={"algorithm": "GA_CONTRACT_NET"})
+    assert res_resp.status_code == 200
+    assert len(res_resp.json()["data"]) == 2
+
+
+def test_websocket_simulation_stream(api_client: TestClient) -> None:
+    with api_client.websocket_connect("/ws/simulation") as ws:
+        frame = ws.receive_json()
+        assert frame["type"] == "state_update"
+        assert len(frame["data"]["machines"]) == 8
+
+        ws.send_text("ping")
+        pong = ws.receive_json()
+        assert pong["type"] == "pong"

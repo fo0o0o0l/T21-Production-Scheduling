@@ -1,0 +1,237 @@
+<!-- ECharts 自定义系列产线甘特图（支持设备分行、产品配色、换型段、故障阴影窗、扰动时刻竖线与变动任务高亮）
+     调用方：SchedulingConsoleView.vue 与 RescheduleDiffPanel.vue。 -->
+<template>
+  <div class="gantt-wrapper">
+    <div ref="chartRef" :style="{ width: '100%', height: `${height}px` }"></div>
+  </div>
+</template>
+
+<script setup>
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import * as echarts from 'echarts'
+
+const props = defineProps({
+  tasks: { type: Array, default: () => [] },
+  machines: { type: Array, default: () => [] },
+  affectedTaskIds: { type: Array, default: () => [] },
+  disturbanceTime: { type: Number, default: null },
+  height: { type: Number, default: 360 }
+})
+
+const chartRef = ref(null)
+let chartInstance = null
+let resizeObserver = null
+
+const productColors = {
+  A: '#2563eb',
+  B: '#059669',
+  C: '#d97706',
+  D: '#7c3aed'
+}
+
+function renderChart() {
+  if (!chartInstance) return
+  const machineIds = props.machines.length
+    ? props.machines.map((m) => m.machine_id)
+    : Array.from(new Set(props.tasks.map((t) => t.machine_id).filter(Boolean))).sort()
+
+  const machineIndexMap = Object.fromEntries(machineIds.map((id, idx) => [id, idx]))
+  const affectedSet = new Set(props.affectedTaskIds || [])
+
+  // 1. 构造故障/维护不可用阴影窗数据
+  const faultData = []
+  for (const m of props.machines) {
+    const rowIdx = machineIndexMap[m.machine_id]
+    if (rowIdx === undefined) continue
+    for (const w of m.unavailable_windows || []) {
+      faultData.push([rowIdx, w.start_time, w.end_time, m.machine_id, w.reason || '设备故障'])
+    }
+  }
+
+  // 2. 构造调度任务甘特条数据
+  const taskData = props.tasks
+    .filter((t) => t.machine_id && t.start_time != null && t.end_time != null && machineIndexMap[t.machine_id] !== undefined)
+    .map((t) => [
+      machineIndexMap[t.machine_id],
+      t.start_time,
+      t.end_time,
+      t.setup_time || 0,
+      t.task_id,
+      t.order_id,
+      t.product_type,
+      t.process_id,
+      (t.worker_ids || []).join(','),
+      affectedSet.has(t.task_id) ? 1 : 0
+    ])
+
+  const maxTime = Math.max(
+    60,
+    ...taskData.map((d) => d[2]),
+    ...faultData.map((d) => d[2]),
+    props.disturbanceTime || 0
+  )
+
+  const option = {
+    tooltip: {
+      trigger: 'item',
+      backgroundColor: 'rgba(15, 23, 42, 0.92)',
+      textStyle: { color: '#f8fafc', fontSize: 12 },
+      formatter: (params) => {
+        if (params.seriesName === '故障停机窗') {
+          const [, s, e, mId, reason] = params.value
+          return `<b>${mId} 不可用窗口</b><br/>时段：${s.toFixed(1)} ~ ${e.toFixed(1)} 分钟<br/>原因：${reason}`
+        }
+        const [, s, e, setup, tid, oid, ptype, proc, workers, isAffected] = params.value
+        return [
+          `<b>${tid}（订单 ${oid} / 产品 ${ptype}）</b>${isAffected ? ' <span style="color:#fbbf24">[受扰动重排]</span>' : ''}`,
+          `工序：${proc} | 人员：${workers || '-'}`,
+          `起止：${s.toFixed(1)} ~ ${e.toFixed(1)} 分钟（总耗时 ${(e - s).toFixed(1)} 分钟）`,
+          `换型耗时：${setup.toFixed(1)} 分钟`
+        ].join('<br/>')
+      }
+    },
+    grid: { left: 72, right: 24, top: 28, bottom: 36 },
+    xAxis: {
+      type: 'value',
+      name: '仿真分钟',
+      min: 0,
+      max: Math.ceil(maxTime * 1.05),
+      splitLine: { lineStyle: { color: '#e2e8f0', type: 'dashed' } }
+    },
+    yAxis: {
+      type: 'category',
+      data: machineIds,
+      inverse: true,
+      axisLine: { lineStyle: { color: '#cbd5e1' } }
+    },
+    series: [
+      {
+        name: '故障停机窗',
+        type: 'custom',
+        silent: false,
+        z: 1,
+        renderItem: (params, api) => {
+          const rowIdx = api.value(0)
+          const start = api.coord([api.value(1), rowIdx])
+          const end = api.coord([api.value(2), rowIdx])
+          const bandHeight = api.size([0, 1])[1] * 0.78
+          return {
+            type: 'rect',
+            shape: {
+              x: start[0],
+              y: start[1] - bandHeight / 2,
+              width: Math.max(2, end[0] - start[0]),
+              height: bandHeight
+            },
+            style: {
+              fill: 'rgba(239, 68, 68, 0.16)',
+              stroke: '#ef4444',
+              lineDash: [4, 3],
+              lineWidth: 1
+            }
+          }
+        },
+        data: faultData
+      },
+      {
+        name: '生产任务',
+        type: 'custom',
+        z: 3,
+        renderItem: (params, api) => {
+          const rowIdx = api.value(0)
+          const startVal = api.value(1)
+          const endVal = api.value(2)
+          const setupVal = api.value(3)
+          const oid = api.value(5)
+          const ptype = api.value(6)
+          const proc = api.value(7)
+          const isAffected = api.value(9) === 1
+
+          const startPt = api.coord([startVal, rowIdx])
+          const procStartPt = api.coord([startVal + setupVal, rowIdx])
+          const endPt = api.coord([endVal, rowIdx])
+          const barHeight = Math.min(26, api.size([0, 1])[1] * 0.62)
+          const y = startPt[1] - barHeight / 2
+          const baseColor = productColors[ptype] || '#475569'
+          const totalWidth = Math.max(3, endPt[0] - startPt[0])
+          const setupWidth = Math.max(0, procStartPt[0] - startPt[0])
+
+          const children = []
+          if (setupWidth > 1) {
+            children.push({
+              type: 'rect',
+              shape: { x: startPt[0], y, width: setupWidth, height: barHeight, r: [3, 0, 0, 3] },
+              style: { fill: '#f59e0b', opacity: 0.55 }
+            })
+          }
+          children.push({
+            type: 'rect',
+            shape: {
+              x: procStartPt[0],
+              y,
+              width: Math.max(2, endPt[0] - procStartPt[0]),
+              height: barHeight,
+              r: setupWidth > 1 ? [0, 3, 3, 0] : 3
+            },
+            style: {
+              fill: baseColor,
+              stroke: isAffected ? '#dc2626' : '#ffffff',
+              lineWidth: isAffected ? 2.2 : 1
+            }
+          })
+          if (totalWidth > 42) {
+            children.push({
+              type: 'text',
+              style: {
+                text: `${oid}-${proc}`,
+                x: startPt[0] + totalWidth / 2,
+                y: startPt[1],
+                textAlign: 'center',
+                textVerticalAlign: 'middle',
+                fill: '#ffffff',
+                fontSize: 10,
+                fontWeight: 600
+              }
+            })
+          }
+          return { type: 'group', children }
+        },
+        data: taskData,
+        markLine:
+          props.disturbanceTime !== null
+            ? {
+                symbol: 'none',
+                lineStyle: { color: '#dc2626', width: 2, type: 'dashed' },
+                label: { formatter: `扰动 t=${props.disturbanceTime}`, color: '#dc2626', fontWeight: 'bold' },
+                data: [{ xAxis: props.disturbanceTime }]
+              }
+            : undefined
+      }
+    ]
+  }
+
+  chartInstance.setOption(option, true)
+}
+
+onMounted(() => {
+  chartInstance = echarts.init(chartRef.value)
+  renderChart()
+  resizeObserver = new ResizeObserver(() => chartInstance?.resize())
+  resizeObserver.observe(chartRef.value)
+})
+
+onBeforeUnmount(() => {
+  resizeObserver?.disconnect()
+  chartInstance?.dispose()
+})
+
+watch(() => [props.tasks, props.machines, props.affectedTaskIds, props.disturbanceTime], renderChart, {
+  deep: true
+})
+</script>
+
+<style scoped>
+.gantt-wrapper {
+  width: 100%;
+}
+</style>

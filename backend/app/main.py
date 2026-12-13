@@ -95,6 +95,11 @@ def _auto_mount_api_routers(app: FastAPI) -> set[str]:
             app.include_router(router)
         else:
             app.include_router(router, prefix="/api/v1")
+
+        # 若模块额外导出了独立 ws_router（例如 simulation.py 的 /ws/simulation），直接挂载
+        ws_router = getattr(mod, "ws_router", None)
+        if isinstance(ws_router, APIRouter):
+            app.include_router(ws_router)
         mounted.add(module_name)
     return mounted
 
