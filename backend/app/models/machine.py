@@ -10,7 +10,7 @@ from app.models.base import Base, TimestampMixin
 
 
 class MachineModel(TimestampMixin, Base):
-    """设备主表（machines）。"""
+    """设备主表（machines）：存设备基础状态与不可用时间窗 JSON；给 ResourceRepository 与 init_database.py 使用。"""
 
     __tablename__ = "machines"
 
@@ -25,7 +25,7 @@ class MachineModel(TimestampMixin, Base):
 
 
 class MachineProcessModel(TimestampMixin, Base):
-    """设备-工序兼容关系与单件加工工时表（machine_processes）。"""
+    """设备-工序能力映射表（machine_processes）：记录设备兼容工序及单件工时，级联删除且联合唯一；给 ResourceRepository 使用。"""
 
     __tablename__ = "machine_processes"
     __table_args__ = (UniqueConstraint("machine_id", "process_id", name="uq_machine_process"),)

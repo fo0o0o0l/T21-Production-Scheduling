@@ -10,7 +10,7 @@ from app.models.base import Base, TimestampMixin
 
 
 class WorkerModel(TimestampMixin, Base):
-    """产线人员资源表（workers）。"""
+    """产线人员资源表（workers）：存储人员技能列表 JSON 与状态；给 ResourceRepository 与 init_database.py 使用。"""
 
     __tablename__ = "workers"
 

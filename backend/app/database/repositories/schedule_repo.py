@@ -17,11 +17,11 @@ from app.schemas import (
 
 
 class ScheduleRepository:
-    """持久化与查询调度方案、Pareto 前沿及生产任务状态。"""
+    """调度方案与任务仓储类（管理 schedule_plans / schedule_details / production_tasks）；给调度接口、Service 与测试调用。"""
 
     @staticmethod
     def save_schedule(db: Session, schedule: ScheduleResultSchema) -> ScheduleResultSchema:
-        """事务保存调度方案主表、方案甘特明细，并同步 upsert 生产任务表。"""
+        """事务保存方案主表、替换甘特明细并同步 upsert 任务表；给 _runtime_bridge.run_schedule 与重调度调用。"""
         objective_json = schedule.objective_values.model_dump_json()
         pareto_json = json.dumps(
             [p.model_dump(mode="json") for p in schedule.pareto_front],
@@ -52,7 +52,7 @@ class ScheduleRepository:
 
         db.flush()
 
-        # 替换该方案对应的历史甘特明细
+        # 先删后插该方案的历史甘特明细，保证重复保存同一 schedule_id 时幂等且无脏数据
         db.execute(
             delete(ScheduleDetailModel).where(
                 ScheduleDetailModel.schedule_id == schedule.schedule_id
@@ -113,6 +113,7 @@ class ScheduleRepository:
 
     @staticmethod
     def _build_result_from_plan(db: Session, plan: SchedulePlanModel) -> ScheduleResultSchema:
+        """联查明细表与任务表还原完整 ScheduleResultSchema（保留该方案历史机台/时段）；仅供本类内部调用。"""
         details = db.scalars(
             select(ScheduleDetailModel)
             .where(ScheduleDetailModel.schedule_id == plan.schedule_id)
@@ -164,7 +165,7 @@ class ScheduleRepository:
 
     @staticmethod
     def get_schedule(db: Session, schedule_id: str) -> ScheduleResultSchema | None:
-        """按方案 ID 查询完整调度方案与明细。"""
+        """按方案 ID 查询完整调度方案与甘特明细；给 GET /api/v1/scheduling/{schedule_id} 与 save_schedule 调用。"""
         plan = db.scalar(
             select(SchedulePlanModel).where(SchedulePlanModel.schedule_id == schedule_id)
         )
@@ -174,7 +175,7 @@ class ScheduleRepository:
 
     @staticmethod
     def list_schedules(db: Session, limit: int = 20) -> list[ScheduleResultSchema]:
-        """按时间倒序列出历史调度方案。"""
+        """按主键倒序列出最近调度方案；给 GET /api/v1/scheduling/latest 查询最新方案调用。"""
         plans = db.scalars(
             select(SchedulePlanModel)
             .order_by(SchedulePlanModel.id.desc())
@@ -184,7 +185,7 @@ class ScheduleRepository:
 
     @staticmethod
     def get_pareto_front(db: Session, schedule_id: str) -> list[ParetoPointSchema] | None:
-        """获取指定调度方案保存的 Pareto 前沿点集。"""
+        """读取指定方案保存的 Pareto 非支配点集；给 GET /api/v1/scheduling/{schedule_id}/pareto 调用。"""
         plan = db.scalar(
             select(SchedulePlanModel).where(SchedulePlanModel.schedule_id == schedule_id)
         )
@@ -199,7 +200,7 @@ class ScheduleRepository:
         order_id: str | None = None,
         status: TaskStatus | None = None,
     ) -> list[TaskSchema]:
-        """查询当前生产任务表，可选按订单或状态过滤。"""
+        """查询当前生产任务表，可选按订单/状态过滤；给 _runtime_bridge.ensure_state 加载初始任务使用。"""
         stmt = select(ProductionTaskModel).order_by(
             ProductionTaskModel.order_id.asc(),
             ProductionTaskModel.sequence_no.asc(),

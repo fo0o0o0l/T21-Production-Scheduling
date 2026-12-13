@@ -9,7 +9,7 @@ from app.models.base import Base, TimestampMixin
 
 
 class ProcessModel(TimestampMixin, Base):
-    """基础工序字典表（processes）。"""
+    """基础工序字典表（processes）：存储 P001~P003 工序编号与名称；给 ResourceRepository 与外键父表引用。"""
 
     __tablename__ = "processes"
 
@@ -19,7 +19,7 @@ class ProcessModel(TimestampMixin, Base):
 
 
 class ProductRouteModel(TimestampMixin, Base):
-    """产品工艺路线表（product_routes）。"""
+    """产品工艺路线表（product_routes）：定义各产品工序顺序、技能需求及物料 BOM JSON；给 ResourceRepository 使用。"""
 
     __tablename__ = "product_routes"
     __table_args__ = (UniqueConstraint("product_type", "sequence_no", name="uq_product_seq"),)
@@ -38,7 +38,7 @@ class ProductRouteModel(TimestampMixin, Base):
 
 
 class ChangeoverRuleModel(TimestampMixin, Base):
-    """序列相关换型时间矩阵表（changeover_rules）。"""
+    """序列相关换型矩阵表（changeover_rules）：定义产品切换耗时（联合唯一）；给 ResourceRepository 与算法计算换型使用。"""
 
     __tablename__ = "changeover_rules"
     __table_args__ = (UniqueConstraint("from_product", "to_product", name="uq_changeover_pair"),)

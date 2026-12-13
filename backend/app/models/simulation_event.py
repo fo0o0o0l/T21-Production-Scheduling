@@ -10,7 +10,7 @@ from app.models.base import Base, TimestampMixin
 
 
 class SimulationEventModel(TimestampMixin, Base):
-    """扰动事件表（simulation_events）。"""
+    """扰动事件表（simulation_events）：持久化三类扰动载荷 JSON、处理状态及重调度墙钟耗时；给 AgentEventRepository 使用。"""
 
     __tablename__ = "simulation_events"
 

@@ -9,7 +9,7 @@ from app.models.base import Base, TimestampMixin
 
 
 class MaterialModel(TimestampMixin, Base):
-    """物料库存主表（materials）。"""
+    """物料库存主表（materials）：存储物料编码、名称与当前库存；给 ResourceRepository 与 init_database.py 使用。"""
 
     __tablename__ = "materials"
 
@@ -20,7 +20,7 @@ class MaterialModel(TimestampMixin, Base):
 
 
 class MaterialArrivalModel(TimestampMixin, Base):
-    """物料在途到货/补货计划表（material_arrivals）。"""
+    """物料在途补货表（material_arrivals）：按外键关联主表，记录未来到货时间与数量；给 ResourceRepository 使用。"""
 
     __tablename__ = "material_arrivals"
 

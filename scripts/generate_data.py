@@ -36,7 +36,7 @@ from app.schemas import (
 
 
 def build_machines() -> list[MachineSchema]:
-    """构造 8 台具备柔性替代能力与加工速度差异的产线设备。"""
+    """构造 8 台存在并行柔性替代（M003/M006 跨工序）与加工速度差异的设备；给 generate_benchmark_case 调用。"""
     return [
         MachineSchema(
             machine_id="M001",
@@ -98,7 +98,7 @@ def build_machines() -> list[MachineSchema]:
 
 
 def build_process_routes() -> list[ProcessStepSchema]:
-    """构造 4 种产品（A/B/C/D）的 3 道工序工艺路线、技能与物料 BOM。"""
+    """构造 4 种产品（A/B/C/D）的 3 道工序工艺路线（含工序顺序差异、技能与物料 BOM）；给 generate_benchmark_case 调用。"""
     route_configs = {
         "A": [("P001", "精密机加工", "SKILL_CNC", "MAT001", 1.0), ("P002", "焊接热处理", "SKILL_WELD", "MAT002", 1.0), ("P003", "总装检测", "SKILL_ASSEMBLY", "MAT003", 1.0)],
         "B": [("P001", "精密机加工", "SKILL_CNC", "MAT001", 1.2), ("P002", "焊接热处理", "SKILL_WELD", "MAT002", 0.8), ("P003", "总装检测", "SKILL_ASSEMBLY", "MAT003", 1.0)],
@@ -125,7 +125,7 @@ def build_process_routes() -> list[ProcessStepSchema]:
 
 
 def build_changeover_rules() -> list[ChangeoverRuleSchema]:
-    """构造 4x4 非对称序列相关换型时间矩阵（单位：仿真分钟）。"""
+    """构造 4x4 非对称换型矩阵（同产品 0，跨产品 10~24 分钟，促使算法合批降换型）；给 generate_benchmark_case 调用。"""
     matrix = {
         "A": {"A": 0.0, "B": 12.0, "C": 18.0, "D": 15.0},
         "B": {"A": 14.0, "B": 0.0, "C": 10.0, "D": 20.0},
@@ -142,7 +142,7 @@ def build_changeover_rules() -> list[ChangeoverRuleSchema]:
 
 
 def build_materials() -> list[MaterialSchema]:
-    """构造 3 种物料（含初始库存及 80/160 分钟分批补货时间窗）。"""
+    """构造 3 种物料及分批补货窗（前期微紧、总供给冗余，确保真实触发物料约束且算例可行）；给 generate_benchmark_case 调用。"""
     return [
         MaterialSchema(
             material_id="MAT001",
@@ -175,7 +175,7 @@ def build_materials() -> list[MaterialSchema]:
 
 
 def build_workers() -> list[WorkerSchema]:
-    """构造 6 名含单一技能与跨工序多能工的产线人员。"""
+    """构造 6 名含跨工序多能工的人员资源（确保每类技能至少有 2 名候选人）；给 generate_benchmark_case 调用。"""
     return [
         WorkerSchema(worker_id="W001", worker_name="张工", skill_types=["SKILL_CNC"], status=WorkerStatus.IDLE),
         WorkerSchema(worker_id="W002", worker_name="李工", skill_types=["SKILL_CNC", "SKILL_WELD"], status=WorkerStatus.IDLE),
@@ -187,7 +187,7 @@ def build_workers() -> list[WorkerSchema]:
 
 
 def generate_benchmark_case(seed: int = 42, order_count: int = 15) -> BenchmarkCaseSchema:
-    """按固定随机种子生成完整的 T21 基准算例。"""
+    """按固定种子生成完整基准算例（含 3 类标准示例扰动）；给 main()、init_database.py 与 pytest 夹具调用。"""
     rng = random.Random(seed)
     machines = build_machines()
     process_routes = build_process_routes()
@@ -279,7 +279,7 @@ def generate_benchmark_case(seed: int = 42, order_count: int = 15) -> BenchmarkC
 
 
 def save_benchmark_case(case: BenchmarkCaseSchema, output_path: Path) -> Path:
-    """将基准算例持久化为 JSON 文件。"""
+    """将基准算例写入 JSON 文件（自动创建父目录）；给 main() 与 init_database.load_or_create_benchmark 调用。"""
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(
         json.dumps(case.model_dump(mode="json"), ensure_ascii=False, indent=2),
@@ -289,6 +289,7 @@ def save_benchmark_case(case: BenchmarkCaseSchema, output_path: Path) -> Path:
 
 
 def main() -> None:
+    """命令行入口：解析参数并输出 data/generated/benchmark_case.json；供成员 A 手动刷新固定测试集使用。"""
     parser = argparse.ArgumentParser(description="生成 T21 固定基准算例 JSON")
     parser.add_argument("--seed", type=int, default=42, help="随机种子（默认 42）")
     parser.add_argument("--orders", type=int, default=15, help="初始订单数（默认 15）")

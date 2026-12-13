@@ -1,4 +1,7 @@
-"""集中导出全部 15 张表对应的 SQLAlchemy ORM 模型，确保 metadata 完整注册。"""
+"""集中导出全部 15 张表对应的 SQLAlchemy ORM 模型，确保 metadata 完整注册。
+
+调用方：app/database/session.py（init_db 建表前必须导入全部模型，否则 create_all 会漏表）、repositories/、scripts/init_database.py。
+"""
 
 from app.models.agent_message import AgentMessageModel
 from app.models.base import Base, TimestampMixin

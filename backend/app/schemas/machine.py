@@ -9,7 +9,7 @@ from app.schemas.common import TimeWindowSchema
 
 
 class MachineSchema(BaseModel):
-    """数字孪生设备契约模型。"""
+    """数字孪生设备契约模型（含兼容工序、单件工时与故障窗）；给仿真、DeviceAgent、调度器与前端监控页使用。"""
 
     model_config = ConfigDict(from_attributes=True)
 

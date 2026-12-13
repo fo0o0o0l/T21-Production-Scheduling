@@ -11,11 +11,11 @@ from app.schemas import ExperimentRecordSchema
 
 
 class ExperimentRepository:
-    """管理 20+ 组对比实验结果的持久化与检索。"""
+    """实验结果仓储类（管理 experiment_results 表）；给实验运行器、GET /api/v1/experiments/results 与测试调用。"""
 
     @staticmethod
     def save_record(db: Session, record: ExperimentRecordSchema) -> ExperimentRecordSchema:
-        """保存单组算法实验结果（同 experiment_id + algorithm_name 时覆盖更新）。"""
+        """保存单组实验指标（按 experiment_id + algorithm_name 幂等覆盖）；给单组实验入库调用。"""
         metrics_str = record.model_dump_json()
         row = db.scalar(
             select(ExperimentResultModel).where(
@@ -43,7 +43,7 @@ class ExperimentRepository:
 
     @staticmethod
     def save_records_bulk(db: Session, records: list[ExperimentRecordSchema]) -> int:
-        """批量写入实验结果记录，返回写入数量。"""
+        """批量写入多组 FIFO/GA 对照实验结果；给 _runtime_bridge.run_experiments 调用。"""
         for rec in records:
             metrics_str = rec.model_dump_json()
             row = db.scalar(
@@ -77,7 +77,7 @@ class ExperimentRepository:
         scenario: str | None = None,
         algorithm: AlgorithmType | None = None,
     ) -> list[ExperimentRecordSchema]:
-        """按实验编号顺序查询实验记录，支持按场景与算法筛选。"""
+        """按实验编号升序查询实验结果（支持场景与算法过滤）；给 GET /api/v1/experiments/results 调用。"""
         stmt = select(ExperimentResultModel).order_by(
             ExperimentResultModel.experiment_id.asc(),
             ExperimentResultModel.algorithm_name.asc(),
@@ -92,7 +92,7 @@ class ExperimentRepository:
 
     @staticmethod
     def clear_all(db: Session) -> int:
-        """清空实验结果表，返回删除行数。"""
+        """清空全部实验记录，便于重跑实验前清理旧数据；给测试与重置脚本调用。"""
         result = db.execute(delete(ExperimentResultModel))
         db.commit()
         return int(result.rowcount or 0)

@@ -7,13 +7,17 @@ from functools import lru_cache
 from pathlib import Path
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# 通过 __file__ 向上回溯 3 级定位仓库根目录，避免依赖当前命令行工作目录
 PROJECT_ROOT: Path = Path(__file__).resolve().parents[3]
 BACKEND_DIR: Path = PROJECT_ROOT / "backend"
 DATA_DIR: Path = PROJECT_ROOT / "data"
 
 
 class Settings(BaseSettings):
-    """系统运行时配置模型。"""
+    """系统运行时配置模型（映射根目录 .env 环境变量）。
+
+    给谁用：通过 get_settings() 供 database/session.py 和 main.py 读取。
+    """
 
     APP_NAME: str = "T21-Production-Scheduling"
     APP_ENV: str = "development"
@@ -32,10 +36,9 @@ class Settings(BaseSettings):
 
     @property
     def resolved_database_url(self) -> str:
-        """解析数据库 URL。
+        """把相对路径 SQLite URL 解析成绝对路径，供 database/session.py 建引擎使用。
 
-        若为相对路径的 SQLite URL（如 sqlite:///../data/t21_production.db），
-        统一以 backend/ 目录为基准转为绝对路径，防止从不同工作目录启动时读写错文件。
+        为什么这么写：不管从仓库根目录跑脚本还是从 backend/ 启动 uvicorn，都指向同一个 data/t21_production.db。
         """
         prefix = "sqlite:///"
         if self.DATABASE_URL.startswith(prefix) and not self.DATABASE_URL.startswith("sqlite:///:memory:"):
@@ -49,5 +52,5 @@ class Settings(BaseSettings):
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
-    """获取缓存的全局配置实例。"""
+    """返回全局单例配置对象（lru_cache 防止重复读取磁盘 .env）；供 session.py 与 main.py 调用。"""
     return Settings()

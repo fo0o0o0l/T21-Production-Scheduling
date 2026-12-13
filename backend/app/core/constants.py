@@ -7,7 +7,7 @@ from enum import Enum
 
 
 class MachineStatus(str, Enum):
-    """设备运行状态枚举。"""
+    """设备运行状态枚举；给 MachineSchema、MachineModel、仿真与前端状态卡使用。"""
 
     IDLE = "IDLE"
     BUSY = "BUSY"
@@ -16,7 +16,7 @@ class MachineStatus(str, Enum):
 
 
 class OrderStatus(str, Enum):
-    """订单生命周期状态枚举。"""
+    """订单生命周期状态枚举；给 OrderSchema、OrderModel、OrderService 与仿真模块使用。"""
 
     PENDING = "PENDING"
     SCHEDULED = "SCHEDULED"
@@ -26,7 +26,7 @@ class OrderStatus(str, Enum):
 
 
 class TaskStatus(str, Enum):
-    """工序生产任务状态枚举。"""
+    """工序生产任务状态枚举；给 TaskSchema、ProductionTaskModel、调度与重调度锁定规则使用。"""
 
     WAITING = "WAITING"          # 尚未排产或等待前序/资源
     SCHEDULED = "SCHEDULED"      # 已分配到调度计划，尚未到达开工时间
@@ -38,7 +38,7 @@ class TaskStatus(str, Enum):
 
 
 class EventType(str, Enum):
-    """扰动事件类型枚举。"""
+    """三类动态扰动事件枚举；给 DisturbanceEventSchema、事件注入接口与重调度模块使用。"""
 
     NEW_ORDER = "NEW_ORDER"
     MACHINE_FAILURE = "MACHINE_FAILURE"
@@ -46,7 +46,7 @@ class EventType(str, Enum):
 
 
 class MessageType(str, Enum):
-    """多 Agent 合同网通信消息类型枚举。"""
+    """多 Agent 合同网通信原语枚举；给 AgentMessageSchema、AgentEventRepository 与协商页面使用。"""
 
     CFP = "CFP"
     PROPOSE = "PROPOSE"
@@ -57,7 +57,7 @@ class MessageType(str, Enum):
 
 
 class AlgorithmType(str, Enum):
-    """调度算法类型枚举。"""
+    """调度算法标识枚举；给 ScheduleResultSchema、ExperimentRecordSchema 与前端算法选择器使用。"""
 
     FIFO = "FIFO"
     HEURISTIC = "HEURISTIC"
@@ -66,7 +66,7 @@ class AlgorithmType(str, Enum):
 
 
 class AgentRole(str, Enum):
-    """多 Agent 角色枚举。"""
+    """四类多 Agent 角色枚举；给 AgentStatusSchema 与前端 Agent 监控中心使用。"""
 
     ORDER = "ORDER"
     DEVICE = "DEVICE"
@@ -75,7 +75,7 @@ class AgentRole(str, Enum):
 
 
 class WorkerStatus(str, Enum):
-    """人员状态枚举。"""
+    """产线人员状态枚举；给 WorkerSchema、WorkerModel 与资源快照使用。"""
 
     IDLE = "IDLE"
     BUSY = "BUSY"
@@ -83,7 +83,7 @@ class WorkerStatus(str, Enum):
 
 
 class EventStatus(str, Enum):
-    """扰动事件处理状态枚举。"""
+    """扰动事件处理状态枚举；给 DisturbanceEventSchema 与 SimulationEventModel 使用。"""
 
     PENDING = "PENDING"
     PROCESSED = "PROCESSED"
@@ -96,10 +96,10 @@ AGENT_MATERIAL_ID: str = "AGENT_MATERIAL"
 
 
 def make_device_agent_id(machine_id: str) -> str:
-    """生成实例化设备 Agent ID，例如 AGENT_DEVICE_M001。"""
+    """生成实例化设备 Agent ID（如 AGENT_DEVICE_M001）；给 Agent 模块与协商日志生成调用。"""
     return f"AGENT_DEVICE_{machine_id}"
 
 
 def make_order_agent_id(order_id: str) -> str:
-    """生成实例化订单 Agent ID，例如 AGENT_ORDER_O001。"""
+    """生成实例化订单 Agent ID（如 AGENT_ORDER_O001）；给 Agent 模块与监控总览调用。"""
     return f"AGENT_ORDER_{order_id}"

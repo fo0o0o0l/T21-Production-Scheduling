@@ -11,16 +11,16 @@ from app.schemas import MachineSchema, OrderCreateSchema, OrderSchema, ResourceS
 
 
 class OrderService:
-    """订单生命周期校验及设备/资源基础查询服务。"""
+    """订单生命周期校验及设备/资源查询服务类；给成员 C 的 orders.py、machines.py 路由及测试调用。"""
 
     @staticmethod
     def list_orders(db: Session, status: OrderStatus | None = None) -> list[OrderSchema]:
-        """查询订单列表，可选按状态过滤。"""
+        """查询订单列表（可选按状态过滤）；给 GET /api/v1/orders 调用。"""
         return OrderRepository.list_all(db, status=status)
 
     @staticmethod
     def get_order(db: Session, order_id: str) -> OrderSchema:
-        """按业务编号获取单条订单，不存在时抛出 NotFoundError。"""
+        """查询单条订单（不存在抛 NotFoundError 转 404）；给 GET /api/v1/orders/{order_id} 调用。"""
         order = OrderRepository.get_by_id(db, order_id)
         if order is None:
             raise NotFoundError(f"订单 {order_id} 不存在")
@@ -28,7 +28,7 @@ class OrderService:
 
     @staticmethod
     def create_order(db: Session, payload: OrderCreateSchema) -> OrderSchema:
-        """校验产品工艺路线存在性后创建新订单。"""
+        """先核验产品存在工艺路线再建单（防排程阶段找不到工序）；给 POST /api/v1/orders 调用。"""
         routes = ResourceRepository.list_process_routes(db, product_type=payload.product_type)
         if not routes:
             raise BusinessValidationError(
@@ -42,7 +42,7 @@ class OrderService:
         order_id: str,
         status: OrderStatus,
     ) -> OrderSchema:
-        """校验状态合法流转后更新订单状态。"""
+        """校验状态流转守卫（已完成订单禁止回退 PENDING）；给 PATCH /api/v1/orders/{order_id}/status 调用。"""
         current = OrderRepository.get_by_id(db, order_id)
         if current is None:
             raise NotFoundError(f"订单 {order_id} 不存在")
@@ -59,7 +59,7 @@ class OrderService:
 
     @staticmethod
     def delete_order(db: Session, order_id: str) -> None:
-        """删除未开工或已取消订单；正在加工或已完成订单禁止删除。"""
+        """安全删除订单（加工中或已完成订单禁止删除以防任务断链）；给 DELETE /api/v1/orders/{order_id} 调用。"""
         current = OrderRepository.get_by_id(db, order_id)
         if current is None:
             raise NotFoundError(f"订单 {order_id} 不存在")
@@ -73,7 +73,7 @@ class OrderService:
 
     @staticmethod
     def list_machines(db: Session) -> list[MachineSchema]:
-        """获取产线全部设备及其工序能力与故障时间窗。"""
+        """获取全部设备能力、状态与故障窗；给 GET /api/v1/machines 调用。"""
         return ResourceRepository.list_machines(db)
 
     @staticmethod
@@ -81,5 +81,5 @@ class OrderService:
         db: Session,
         current_time: float = 0.0,
     ) -> ResourceSnapshotSchema:
-        """获取当前完整产线资源快照。"""
+        """获取完整产线资源快照；给 GET /api/v1/resources/snapshot 调用。"""
         return ResourceRepository.load_resource_snapshot(db, current_time=current_time)

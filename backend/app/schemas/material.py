@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class MaterialArrivalSchema(BaseModel):
-    """物料在途补货批次定义。"""
+    """物料在途补货批次定义；给 MaterialSchema、ResourceRepository 与物料短缺重调度使用。"""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -16,7 +16,7 @@ class MaterialArrivalSchema(BaseModel):
 
 
 class MaterialSchema(BaseModel):
-    """物料库存与补货契约模型。"""
+    """物料库存与补货契约模型；给 MaterialAgent、仿真扣料、调度齐套校验与监控页使用。"""
 
     model_config = ConfigDict(from_attributes=True)
 

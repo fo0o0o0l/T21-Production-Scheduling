@@ -8,7 +8,7 @@ from app.core.constants import AlgorithmType
 
 
 class ExperimentConfigSchema(BaseModel):
-    """单组对比实验参数配置。"""
+    """单组对比实验参数配置；给实验运行器 runner.py 配置场景与随机种子使用。"""
 
     experiment_id: str = Field(..., description="实验编号，如 EXP001")
     scenario: str = Field(..., description="场景分类：baseline/new_order/machine_failure/material_shortage/hybrid")
@@ -19,7 +19,7 @@ class ExperimentConfigSchema(BaseModel):
 
 
 class ExperimentRecordSchema(BaseModel):
-    """单组实验运行结果记录（与 summary.csv 字段一一对应）。"""
+    """单组实验运行结果记录（与 summary.csv 对齐）；给 ExperimentRepository 与实验对比分析页使用。"""
 
     model_config = ConfigDict(from_attributes=True)
 

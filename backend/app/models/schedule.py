@@ -10,7 +10,7 @@ from app.models.base import Base, TimestampMixin
 
 
 class ProductionTaskModel(TimestampMixin, Base):
-    """生产任务表（production_tasks）。"""
+    """生产任务表（production_tasks）：跟踪每道工序任务最新状态与排程结果（级联删除自 orders）；给 ScheduleRepository 使用。"""
 
     __tablename__ = "production_tasks"
 
@@ -39,7 +39,7 @@ class ProductionTaskModel(TimestampMixin, Base):
 
 
 class SchedulePlanModel(TimestampMixin, Base):
-    """调度方案主表（schedule_plans）。"""
+    """调度方案主表（schedule_plans）：存算法名、断言标志、目标指标 JSON 与 Pareto 前沿 JSON；给 ScheduleRepository 使用。"""
 
     __tablename__ = "schedule_plans"
 
@@ -54,7 +54,7 @@ class SchedulePlanModel(TimestampMixin, Base):
 
 
 class ScheduleDetailModel(TimestampMixin, Base):
-    """调度方案甘特明细表（schedule_details）。"""
+    """调度方案甘特明细表（schedule_details）：按方案 ID 独立保存历史每条任务的机台/起止时间（级联删除）；给 ScheduleRepository 使用。"""
 
     __tablename__ = "schedule_details"
 
