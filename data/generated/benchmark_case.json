@@ -1,0 +1,671 @@
+{
+  "case_name": "T21_BENCHMARK_CASE",
+  "seed": 42,
+  "orders": [
+    {
+      "order_id": "O001",
+      "product_type": "A",
+      "quantity": 7,
+      "priority": 1,
+      "release_time": 4.0,
+      "due_time": 124.5,
+      "status": "PENDING"
+    },
+    {
+      "order_id": "O002",
+      "product_type": "B",
+      "quantity": 8,
+      "priority": 2,
+      "release_time": 8.0,
+      "due_time": 134.5,
+      "status": "PENDING"
+    },
+    {
+      "order_id": "O003",
+      "product_type": "C",
+      "quantity": 12,
+      "priority": 1,
+      "release_time": 1.0,
+      "due_time": 177.6,
+      "status": "PENDING"
+    },
+    {
+      "order_id": "O004",
+      "product_type": "D",
+      "quantity": 14,
+      "priority": 2,
+      "release_time": 20.0,
+      "due_time": 218.2,
+      "status": "PENDING"
+    },
+    {
+      "order_id": "O005",
+      "product_type": "A",
+      "quantity": 14,
+      "priority": 1,
+      "release_time": 19.0,
+      "due_time": 240.8,
+      "status": "PENDING"
+    },
+    {
+      "order_id": "O006",
+      "product_type": "B",
+      "quantity": 6,
+      "priority": 2,
+      "release_time": 14.0,
+      "due_time": 134.7,
+      "status": "PENDING"
+    },
+    {
+      "order_id": "O007",
+      "product_type": "C",
+      "quantity": 11,
+      "priority": 1,
+      "release_time": 27.0,
+      "due_time": 227.3,
+      "status": "PENDING"
+    },
+    {
+      "order_id": "O008",
+      "product_type": "D",
+      "quantity": 11,
+      "priority": 1,
+      "release_time": 30.0,
+      "due_time": 189.4,
+      "status": "PENDING"
+    },
+    {
+      "order_id": "O009",
+      "product_type": "A",
+      "quantity": 11,
+      "priority": 2,
+      "release_time": 24.0,
+      "due_time": 213.5,
+      "status": "PENDING"
+    },
+    {
+      "order_id": "O010",
+      "product_type": "B",
+      "quantity": 14,
+      "priority": 1,
+      "release_time": 42.0,
+      "due_time": 232.9,
+      "status": "PENDING"
+    },
+    {
+      "order_id": "O011",
+      "product_type": "C",
+      "quantity": 10,
+      "priority": 2,
+      "release_time": 41.0,
+      "due_time": 210.3,
+      "status": "PENDING"
+    },
+    {
+      "order_id": "O012",
+      "product_type": "D",
+      "quantity": 7,
+      "priority": 1,
+      "release_time": 39.0,
+      "due_time": 175.5,
+      "status": "PENDING"
+    },
+    {
+      "order_id": "O013",
+      "product_type": "A",
+      "quantity": 7,
+      "priority": 3,
+      "release_time": 49.0,
+      "due_time": 161.2,
+      "status": "PENDING"
+    },
+    {
+      "order_id": "O014",
+      "product_type": "B",
+      "quantity": 13,
+      "priority": 2,
+      "release_time": 53.0,
+      "due_time": 237.9,
+      "status": "PENDING"
+    },
+    {
+      "order_id": "O015",
+      "product_type": "C",
+      "quantity": 11,
+      "priority": 1,
+      "release_time": 52.0,
+      "due_time": 240.2,
+      "status": "PENDING"
+    }
+  ],
+  "resources": {
+    "current_time": 0.0,
+    "machines": [
+      {
+        "machine_id": "M001",
+        "machine_type": "CNC",
+        "process_ids": [
+          "P001"
+        ],
+        "processing_times": {
+          "P001": 2.0
+        },
+        "status": "IDLE",
+        "available_time": 0.0,
+        "current_product_type": null,
+        "current_task_id": null,
+        "unavailable_windows": []
+      },
+      {
+        "machine_id": "M002",
+        "machine_type": "CNC",
+        "process_ids": [
+          "P001"
+        ],
+        "processing_times": {
+          "P001": 2.5
+        },
+        "status": "IDLE",
+        "available_time": 0.0,
+        "current_product_type": null,
+        "current_task_id": null,
+        "unavailable_windows": []
+      },
+      {
+        "machine_id": "M003",
+        "machine_type": "CNC_FLEX",
+        "process_ids": [
+          "P001",
+          "P002"
+        ],
+        "processing_times": {
+          "P001": 2.8,
+          "P002": 3.2
+        },
+        "status": "IDLE",
+        "available_time": 0.0,
+        "current_product_type": null,
+        "current_task_id": null,
+        "unavailable_windows": []
+      },
+      {
+        "machine_id": "M004",
+        "machine_type": "WELD",
+        "process_ids": [
+          "P002"
+        ],
+        "processing_times": {
+          "P002": 2.6
+        },
+        "status": "IDLE",
+        "available_time": 0.0,
+        "current_product_type": null,
+        "current_task_id": null,
+        "unavailable_windows": []
+      },
+      {
+        "machine_id": "M005",
+        "machine_type": "WELD",
+        "process_ids": [
+          "P002"
+        ],
+        "processing_times": {
+          "P002": 3.0
+        },
+        "status": "IDLE",
+        "available_time": 0.0,
+        "current_product_type": null,
+        "current_task_id": null,
+        "unavailable_windows": []
+      },
+      {
+        "machine_id": "M006",
+        "machine_type": "WELD_FLEX",
+        "process_ids": [
+          "P002",
+          "P003"
+        ],
+        "processing_times": {
+          "P002": 3.4,
+          "P003": 2.5
+        },
+        "status": "IDLE",
+        "available_time": 0.0,
+        "current_product_type": null,
+        "current_task_id": null,
+        "unavailable_windows": []
+      },
+      {
+        "machine_id": "M007",
+        "machine_type": "ASSEMBLY",
+        "process_ids": [
+          "P003"
+        ],
+        "processing_times": {
+          "P003": 2.0
+        },
+        "status": "IDLE",
+        "available_time": 0.0,
+        "current_product_type": null,
+        "current_task_id": null,
+        "unavailable_windows": []
+      },
+      {
+        "machine_id": "M008",
+        "machine_type": "ASSEMBLY",
+        "process_ids": [
+          "P003"
+        ],
+        "processing_times": {
+          "P003": 2.2
+        },
+        "status": "IDLE",
+        "available_time": 0.0,
+        "current_product_type": null,
+        "current_task_id": null,
+        "unavailable_windows": []
+      }
+    ],
+    "process_routes": [
+      {
+        "process_id": "P001",
+        "product_type": "A",
+        "sequence_no": 1,
+        "process_name": "精密机加工",
+        "required_skill": "SKILL_CNC",
+        "required_workers": 1,
+        "material_requirements": [
+          {
+            "material_id": "MAT001",
+            "quantity_per_unit": 1.0
+          }
+        ]
+      },
+      {
+        "process_id": "P002",
+        "product_type": "A",
+        "sequence_no": 2,
+        "process_name": "焊接热处理",
+        "required_skill": "SKILL_WELD",
+        "required_workers": 1,
+        "material_requirements": [
+          {
+            "material_id": "MAT002",
+            "quantity_per_unit": 1.0
+          }
+        ]
+      },
+      {
+        "process_id": "P003",
+        "product_type": "A",
+        "sequence_no": 3,
+        "process_name": "总装检测",
+        "required_skill": "SKILL_ASSEMBLY",
+        "required_workers": 1,
+        "material_requirements": [
+          {
+            "material_id": "MAT003",
+            "quantity_per_unit": 1.0
+          }
+        ]
+      },
+      {
+        "process_id": "P001",
+        "product_type": "B",
+        "sequence_no": 1,
+        "process_name": "精密机加工",
+        "required_skill": "SKILL_CNC",
+        "required_workers": 1,
+        "material_requirements": [
+          {
+            "material_id": "MAT001",
+            "quantity_per_unit": 1.2
+          }
+        ]
+      },
+      {
+        "process_id": "P002",
+        "product_type": "B",
+        "sequence_no": 2,
+        "process_name": "焊接热处理",
+        "required_skill": "SKILL_WELD",
+        "required_workers": 1,
+        "material_requirements": [
+          {
+            "material_id": "MAT002",
+            "quantity_per_unit": 0.8
+          }
+        ]
+      },
+      {
+        "process_id": "P003",
+        "product_type": "B",
+        "sequence_no": 3,
+        "process_name": "总装检测",
+        "required_skill": "SKILL_ASSEMBLY",
+        "required_workers": 1,
+        "material_requirements": [
+          {
+            "material_id": "MAT003",
+            "quantity_per_unit": 1.0
+          }
+        ]
+      },
+      {
+        "process_id": "P001",
+        "product_type": "C",
+        "sequence_no": 1,
+        "process_name": "精密机加工",
+        "required_skill": "SKILL_CNC",
+        "required_workers": 1,
+        "material_requirements": [
+          {
+            "material_id": "MAT001",
+            "quantity_per_unit": 0.8
+          }
+        ]
+      },
+      {
+        "process_id": "P003",
+        "product_type": "C",
+        "sequence_no": 2,
+        "process_name": "总装检测",
+        "required_skill": "SKILL_ASSEMBLY",
+        "required_workers": 1,
+        "material_requirements": [
+          {
+            "material_id": "MAT003",
+            "quantity_per_unit": 1.2
+          }
+        ]
+      },
+      {
+        "process_id": "P002",
+        "product_type": "C",
+        "sequence_no": 3,
+        "process_name": "焊接热处理",
+        "required_skill": "SKILL_WELD",
+        "required_workers": 1,
+        "material_requirements": [
+          {
+            "material_id": "MAT002",
+            "quantity_per_unit": 1.0
+          }
+        ]
+      },
+      {
+        "process_id": "P002",
+        "product_type": "D",
+        "sequence_no": 1,
+        "process_name": "焊接热处理",
+        "required_skill": "SKILL_WELD",
+        "required_workers": 1,
+        "material_requirements": [
+          {
+            "material_id": "MAT002",
+            "quantity_per_unit": 1.2
+          }
+        ]
+      },
+      {
+        "process_id": "P001",
+        "product_type": "D",
+        "sequence_no": 2,
+        "process_name": "精密机加工",
+        "required_skill": "SKILL_CNC",
+        "required_workers": 1,
+        "material_requirements": [
+          {
+            "material_id": "MAT001",
+            "quantity_per_unit": 1.0
+          }
+        ]
+      },
+      {
+        "process_id": "P003",
+        "product_type": "D",
+        "sequence_no": 3,
+        "process_name": "总装检测",
+        "required_skill": "SKILL_ASSEMBLY",
+        "required_workers": 1,
+        "material_requirements": [
+          {
+            "material_id": "MAT003",
+            "quantity_per_unit": 1.0
+          }
+        ]
+      }
+    ],
+    "changeover_rules": [
+      {
+        "from_product": "A",
+        "to_product": "A",
+        "setup_time": 0.0
+      },
+      {
+        "from_product": "A",
+        "to_product": "B",
+        "setup_time": 12.0
+      },
+      {
+        "from_product": "A",
+        "to_product": "C",
+        "setup_time": 18.0
+      },
+      {
+        "from_product": "A",
+        "to_product": "D",
+        "setup_time": 15.0
+      },
+      {
+        "from_product": "B",
+        "to_product": "A",
+        "setup_time": 14.0
+      },
+      {
+        "from_product": "B",
+        "to_product": "B",
+        "setup_time": 0.0
+      },
+      {
+        "from_product": "B",
+        "to_product": "C",
+        "setup_time": 10.0
+      },
+      {
+        "from_product": "B",
+        "to_product": "D",
+        "setup_time": 20.0
+      },
+      {
+        "from_product": "C",
+        "to_product": "A",
+        "setup_time": 22.0
+      },
+      {
+        "from_product": "C",
+        "to_product": "B",
+        "setup_time": 12.0
+      },
+      {
+        "from_product": "C",
+        "to_product": "C",
+        "setup_time": 0.0
+      },
+      {
+        "from_product": "C",
+        "to_product": "D",
+        "setup_time": 16.0
+      },
+      {
+        "from_product": "D",
+        "to_product": "A",
+        "setup_time": 16.0
+      },
+      {
+        "from_product": "D",
+        "to_product": "B",
+        "setup_time": 24.0
+      },
+      {
+        "from_product": "D",
+        "to_product": "C",
+        "setup_time": 14.0
+      },
+      {
+        "from_product": "D",
+        "to_product": "D",
+        "setup_time": 0.0
+      }
+    ],
+    "materials": [
+      {
+        "material_id": "MAT001",
+        "material_name": "合金结构毛坯件",
+        "stock_quantity": 95.0,
+        "replenishments": [
+          {
+            "arrival_time": 80.0,
+            "quantity": 65.0
+          },
+          {
+            "arrival_time": 160.0,
+            "quantity": 70.0
+          }
+        ]
+      },
+      {
+        "material_id": "MAT002",
+        "material_name": "特种焊丝与保护辅料",
+        "stock_quantity": 90.0,
+        "replenishments": [
+          {
+            "arrival_time": 80.0,
+            "quantity": 65.0
+          },
+          {
+            "arrival_time": 160.0,
+            "quantity": 70.0
+          }
+        ]
+      },
+      {
+        "material_id": "MAT003",
+        "material_name": "精密总装标准组件",
+        "stock_quantity": 100.0,
+        "replenishments": [
+          {
+            "arrival_time": 80.0,
+            "quantity": 60.0
+          },
+          {
+            "arrival_time": 160.0,
+            "quantity": 70.0
+          }
+        ]
+      }
+    ],
+    "workers": [
+      {
+        "worker_id": "W001",
+        "worker_name": "张工",
+        "skill_types": [
+          "SKILL_CNC"
+        ],
+        "status": "IDLE",
+        "available_time": 0.0
+      },
+      {
+        "worker_id": "W002",
+        "worker_name": "李工",
+        "skill_types": [
+          "SKILL_CNC",
+          "SKILL_WELD"
+        ],
+        "status": "IDLE",
+        "available_time": 0.0
+      },
+      {
+        "worker_id": "W003",
+        "worker_name": "王工",
+        "skill_types": [
+          "SKILL_WELD"
+        ],
+        "status": "IDLE",
+        "available_time": 0.0
+      },
+      {
+        "worker_id": "W004",
+        "worker_name": "赵工",
+        "skill_types": [
+          "SKILL_WELD",
+          "SKILL_ASSEMBLY"
+        ],
+        "status": "IDLE",
+        "available_time": 0.0
+      },
+      {
+        "worker_id": "W005",
+        "worker_name": "陈工",
+        "skill_types": [
+          "SKILL_ASSEMBLY"
+        ],
+        "status": "IDLE",
+        "available_time": 0.0
+      },
+      {
+        "worker_id": "W006",
+        "worker_name": "周工",
+        "skill_types": [
+          "SKILL_CNC",
+          "SKILL_ASSEMBLY"
+        ],
+        "status": "IDLE",
+        "available_time": 0.0
+      }
+    ]
+  },
+  "sample_events": [
+    {
+      "event_id": "EVT001",
+      "event_type": "NEW_ORDER",
+      "event_time": 75.0,
+      "payload": {
+        "order": {
+          "order_id": "O016",
+          "product_type": "B",
+          "quantity": 10,
+          "priority": 3,
+          "release_time": 75.0,
+          "due_time": 195.0,
+          "status": "PENDING"
+        }
+      },
+      "status": "PENDING"
+    },
+    {
+      "event_id": "EVT002",
+      "event_type": "MACHINE_FAILURE",
+      "event_time": 90.0,
+      "payload": {
+        "machine_id": "M002",
+        "down_start": 90.0,
+        "down_end": 150.0,
+        "reason": "spindle_overheat"
+      },
+      "status": "PENDING"
+    },
+    {
+      "event_id": "EVT003",
+      "event_type": "MATERIAL_SHORTAGE",
+      "event_time": 105.0,
+      "payload": {
+        "material_id": "MAT001",
+        "shortage_qty": 25.0,
+        "restock_time": 145.0,
+        "restock_qty": 35.0
+      },
+      "status": "PENDING"
+    }
+  ]
+}
