@@ -2,6 +2,7 @@
      调用方：SchedulingConsoleView.vue。 -->
 <template>
   <div v-if="comparison" class="t21-card" style="margin-top: 16px">
+    <!-- 面板头部：展示事件编号、真实墙钟耗时 <=5s 达标徽章及受影响任务总数 -->
     <div class="t21-section-title">
       <span>重调度前后对比报告（事件 {{ comparison.event.event_id }} · {{ eventLabel }}）</span>
       <div style="display: flex; gap: 8px; align-items: center">
@@ -12,6 +13,7 @@
       </div>
     </div>
 
+    <!-- 核心指标前后变化 4 联对比卡 -->
     <div class="t21-kpi-grid">
       <div class="t21-kpi-card">
         <div class="t21-kpi-label">按期交付率（前 → 后）</div>
@@ -54,6 +56,7 @@
       </div>
     </div>
 
+    <!-- 受扰动重排的任务明细对比表 -->
     <el-table :data="affectedTasks" size="small" border max-height="220">
       <el-table-column prop="task_id" label="变动任务 ID" width="110" />
       <el-table-column prop="order_id" label="订单" width="90" />
@@ -75,6 +78,7 @@ const props = defineProps({
   comparison: { type: Object, default: null }
 })
 
+// 将后端事件枚举映射为中文标签；供面板标题展示
 const eventLabel = computed(() => {
   const t = props.comparison?.event?.event_type
   if (t === 'NEW_ORDER') return '紧急插单'
@@ -83,17 +87,20 @@ const eventLabel = computed(() => {
   return t || ''
 })
 
+// 从重调度新方案中筛选出时间或设备发生变动的任务；供明细表渲染
 const affectedTasks = computed(() => {
   if (!props.comparison) return []
   const set = new Set(props.comparison.affected_task_ids || [])
   return (props.comparison.after_schedule?.tasks || []).filter((t) => set.has(t.task_id))
 })
 
+/** 格式化指标差值，正数补 + 号方便一眼看清增减方向；供对比卡片调用。 */
 function formatSigned(val) {
   const num = Number(val || 0)
   return num > 0 ? `+${num}` : `${num}`
 }
 
+/** 按指标优劣方向（higherBetter）返回绿色正向或橙色提醒样式；供对比卡片调用。 */
 function diffClass(val, higherBetter) {
   const num = Number(val || 0)
   if (num === 0) return 'diff-neutral'

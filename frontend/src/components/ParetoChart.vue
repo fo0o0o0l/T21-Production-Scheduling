@@ -18,6 +18,10 @@ const chartRef = ref(null)
 let chartInstance = null
 let resizeObserver = null
 
+/**
+ * 渲染 Pareto 前沿散点图（X 轴交付率、Y 轴利用率、气泡大小反比于换型次数）；
+ * 由 onMounted 与 watch 在 points 或 activePointId 变更时调用。
+ */
 function renderChart() {
   if (!chartInstance) return
   const seriesData = props.points.map((pt) => {
@@ -75,6 +79,7 @@ function renderChart() {
   )
 }
 
+// 初始化 ECharts 散点图并监听点击事件，点击非支配点时向上抛出 select-point 切换主甘特图预览
 onMounted(() => {
   chartInstance = echarts.init(chartRef.value)
   chartInstance.on('click', (params) => {
@@ -87,10 +92,12 @@ onMounted(() => {
   resizeObserver.observe(chartRef.value)
 })
 
+// 销毁 ResizeObserver 与 ECharts 实例
 onBeforeUnmount(() => {
   resizeObserver?.disconnect()
   chartInstance?.dispose()
 })
 
+// 监听前沿解集或当前高亮解变化并刷新散点颜色/尺寸
 watch(() => [props.points, props.activePointId], renderChart, { deep: true })
 </script>

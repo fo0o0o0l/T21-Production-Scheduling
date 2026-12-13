@@ -64,22 +64,23 @@ from app.schemas import (
 
 
 class ConnectionManager:
-    """WebSocket 连接池管理器，负责广播状态且隔离断线异常。"""
+    """WebSocket 连接池管理器：维护在线前端句柄并安全广播 JSON；给 simulation.py、scheduling.py、events.py 调用。"""
 
     def __init__(self) -> None:
+        """初始化空连接集合（set 自动去重）。"""
         self._connections: set[WebSocket] = set()
 
     async def connect(self, websocket: WebSocket) -> None:
-        """接受并登记新的前端 WebSocket 连接。"""
+        """握手接受并登记新的前端 WebSocket 连接；给 /ws/simulation 入口调用。"""
         await websocket.accept()
         self._connections.add(websocket)
 
     def disconnect(self, websocket: WebSocket) -> None:
-        """安全移除已断开的连接。"""
+        """安全注销已断开的连接（discard 不抛 KeyError）；给异常捕获或断开回调调用。"""
         self._connections.discard(websocket)
 
     async def broadcast_json(self, payload: dict[str, Any]) -> None:
-        """向全部在线连接广播 JSON 帧，自动剔除失效连接。"""
+        """向全部在线客户端广播事件帧（先收集再剔除死连接，防单端断线拖垮后台仿真）；给状态变更路由调用。"""
         dead: list[WebSocket] = []
         for ws in list(self._connections):
             try:
@@ -96,7 +97,8 @@ def _find_free_slot(
     busy_intervals: list[tuple[float, float]],
     blocked_windows: list[TimeWindowSchema] | None = None,
 ) -> float:
-    """在避开已有占用区间与故障窗的前提下，查找最早可连续开工时刻。"""
+    """在避开已有占用时段与设备故障窗的前提下搜索最早可连续开工时刻；给 _place_single_task 调用。"""
+    # 把已有任务占用和故障不可用窗合并排序，一次性扫描间隙
     forbidden: list[tuple[float, float]] = list(busy_intervals)
     if blocked_windows:
         for w in blocked_windows:
@@ -118,13 +120,13 @@ def _find_material_ready_time(
     material_events: dict[str, list[tuple[float, float]]],
     base_stocks: dict[str, float],
 ) -> float:
-    """计算所有需求物料在不透支后续已排任务库存前提下的最早齐套时刻。"""
+    """检查物料全程齐套时间（必须保证从开工时刻往后所有已排任务不透支）；给 _place_single_task 调用。"""
     ready = earliest
     for mat_id, need_qty in requirements:
         if need_qty <= 0:
             continue
         events = sorted(material_events.get(mat_id, []), key=lambda x: x[0])
-        # 构建按时间排序的库存阶跃序列，确保从 candidate 开始往后全程库存 >= need_qty
+        # 候选时刻取当前最早开工与各在途补货到货时刻；为什么查全程：防止插到前面导致后面已排任务库存变负
         candidate_times = sorted({ready, *[t for t, delta in events if t >= ready and delta > 0]})
         chosen = ready
         for t in candidate_times:
@@ -146,7 +148,6 @@ def _find_material_ready_time(
                 chosen = t
                 break
         else:
-            # 若已有库存与到货均不足，取最后一次正到货后时间（供后续校验捕获缺料）
             chosen = candidate_times[-1] if candidate_times else ready
         ready = max(ready, chosen)
     return round(ready, 3)
@@ -157,7 +158,7 @@ def _compute_setup_time(
     curr_product: str,
     setup_map: dict[tuple[str, str], float],
 ) -> float:
-    """查询序列相关换型耗时（首单或同产品换型为 0.0）。"""
+    """查询序列相关换型时间（首单或同产品切换为 0.0）；给 _place_single_task 调用。"""
     if prev_product is None or prev_product == curr_product:
         return 0.0
     return setup_map.get((prev_product, curr_product), 12.0)
@@ -171,7 +172,7 @@ def validate_schedule_rules(
     previous_tasks_map: dict[str, TaskSchema] | None = None,
     material_adjustments: dict[str, list[tuple[float, float]]] | None = None,
 ) -> list[ConstraintViolationSchema]:
-    """独立校验 C01~C10 十项硬约束，返回违反明细列表。"""
+    """独立校验 C01~C10 十项硬约束，返回违反清单（空列表即 0% 违反）；给 RuntimeBridge._run_algorithm 断言使用。"""
     violations: list[ConstraintViolationSchema] = []
     machine_map = {m.machine_id: m for m in resources.machines}
     order_map = {o.order_id: o for o in orders}
@@ -370,7 +371,7 @@ def compute_objectives(
     w_util: float = 0.35,
     w_setup: float = 0.20,
 ) -> ObjectiveValuesSchema:
-    """按第 1.3 节统一口径计算按期交付率、设备利用率、换型次数与综合得分。"""
+    """按第 1.3 节防作弊统一口径计算多目标绩效指标；给 RuntimeBridge._run_algorithm 调用。"""
     order_end: dict[str, float] = {}
     order_task_cnt: dict[str, int] = defaultdict(int)
     for t in tasks:
@@ -378,7 +379,7 @@ def compute_objectives(
         if t.end_time is not None:
             order_end[t.order_id] = max(order_end.get(t.order_id, 0.0), t.end_time)
 
-    # 未完成或未全部排完的任务保留在分母中计为未按期
+    # 防作弊分母：未排完或超期订单全部计入 total_orders 分母，禁止只算已完成单虚高交付率
     route_counts = defaultdict(int)
     for step in resources.process_routes:
         route_counts[step.product_type] += 1
@@ -421,9 +422,10 @@ def compute_objectives(
 
 
 class RuntimeBridge:
-    """成员 E 联调过渡核心引擎（待 B/C/D 合入 dev 后可切换为真实引擎）。"""
+    """成员 E 联调过渡核心引擎（从 SQLite 读真实资源并驱动仿真/调度/重调度/实验）；给 api/*.py 4 个路由调用。"""
 
     def __init__(self) -> None:
+        """初始化联调状态标记（data_mode=adapter_preview）、时钟与自增序号计数器。"""
         self.data_mode: str = "adapter_preview"
         self.running: bool = False
         self.simulation_time: float = 0.0
@@ -433,22 +435,26 @@ class RuntimeBridge:
         self._event_seq: int = 0
         self._msg_seq: int = 0
         self._cached_state: SimulationStateSchema | None = None
+        # 记录各物料按仿真时间发生的短缺扣减，避免追溯修改 t=0 库存破坏过去任务合法性
         self._material_adjustments: dict[str, list[tuple[float, float]]] = defaultdict(list)
 
     def _next_schedule_id(self) -> str:
+        """生成递增方案编号 SCH001...；仅供 _run_algorithm 使用。"""
         self._schedule_seq += 1
         return f"SCH{self._schedule_seq:03d}"
 
     def _next_event_id(self) -> str:
+        """生成递增扰动事件编号 EVT001...；仅供 inject_event_and_reschedule 使用。"""
         self._event_seq += 1
         return f"EVT{self._event_seq:03d}"
 
     def _next_message_id(self) -> str:
+        """生成递增 Agent 消息编号 MSG0001...；仅供 _build_contract_net_logs 使用。"""
         self._msg_seq += 1
         return f"MSG{self._msg_seq:04d}"
 
     def ensure_state(self, db: Session) -> SimulationStateSchema:
-        """确保仿真状态已从 SQLite 真实业务表加载。"""
+        """懒加载当前孪生状态快照（首次从 SQLite 同步）；给全部 simulation/scheduling 路由调用。"""
         if self._cached_state is None:
             orders = OrderRepository.list_all(db)
             snapshot = ResourceRepository.load_resource_snapshot(db, current_time=self.simulation_time)
@@ -464,7 +470,7 @@ class RuntimeBridge:
         return self._cached_state
 
     def reset(self, db: Session) -> SimulationStateSchema:
-        """重置仿真时钟与内存快照并重新从数据库同步。"""
+        """清空内存状态并将仿真时钟归零，重新加载数据库基准状态；给 POST /simulation/reset 与测试调用。"""
         self.running = False
         self.simulation_time = 0.0
         self.latest_schedule = None
@@ -474,7 +480,7 @@ class RuntimeBridge:
         return self.ensure_state(db)
 
     def start(self, db: Session, step_minutes: float = 0.0) -> SimulationStateSchema:
-        """启动仿真运行标志，可选向前推进指定分钟。"""
+        """设置运行中标志并可选前进指定分钟；给 POST /api/v1/simulation/start 调用。"""
         self.ensure_state(db)
         self.running = True
         if step_minutes > 0:
@@ -482,12 +488,12 @@ class RuntimeBridge:
         return self.ensure_state(db)
 
     def stop(self, db: Session) -> SimulationStateSchema:
-        """暂停/停止仿真运行标志。"""
+        """暂停仿真运行标志；给 POST /api/v1/simulation/stop 调用。"""
         self.running = False
         return self.ensure_state(db)
 
     def step(self, db: Session, until: float | None = None, delta_minutes: float = 15.0) -> SimulationStateSchema:
-        """推进仿真时钟并同步更新各任务、订单与设备瞬时状态。"""
+        """推进仿真时钟并按当前时刻刷新任务/设备/订单状态；给 POST /simulation/step 与重调度对齐时钟调用。"""
         state = self.ensure_state(db)
         target = until if until is not None else self.simulation_time + delta_minutes
         if target < self.simulation_time:
@@ -543,7 +549,7 @@ class RuntimeBridge:
         return state
 
     def get_agent_statuses(self, db: Session) -> list[AgentStatusSchema]:
-        """构建四类实例化 Agent 的监控状态列表。"""
+        """构造四类实例化 Agent 状态列表；给 GET /api/v1/simulation/overview 与前端协商中心调用。"""
         state = self.ensure_state(db)
         agents: list[AgentStatusSchema] = [
             AgentStatusSchema(
@@ -595,7 +601,7 @@ class RuntimeBridge:
         setup_weight: float = 1.0,
         load_weight: float = 0.25,
     ) -> list[TaskSchema]:
-        """将订单优先序列解码为满足全部硬约束的可行甘特任务列表。"""
+        """解码器：将订单顺序解码为满足设备/人员/物料/换型全约束的甘特任务表；仅供 _run_algorithm 调用。"""
         setup_map = {(r.from_product, r.to_product): r.setup_time for r in resources.changeover_rules}
         route_map: dict[str, list[ProcessStepSchema]] = defaultdict(list)
         for step in resources.process_routes:
@@ -757,7 +763,7 @@ class RuntimeBridge:
         setup_weight: float,
         load_weight: float,
     ) -> TaskSchema:
-        """为单道工序任务挑选最优或首个可行设备与技能人员并锁定物料。"""
+        """单任务排程核：同步对齐物料齐套、设备空闲（避开故障窗）与人员技能空闲；仅供 _decode_sequence 调用。"""
         base_earliest = max(
             resources.current_time,
             order.release_time,
@@ -779,7 +785,7 @@ class RuntimeBridge:
             setup_time = _compute_setup_time(prev_prod, order.product_type, setup_map)
             total_dur = round(setup_time + proc_time, 2)
 
-            # 在每名合规人员身上寻找最早可同步空闲区间
+            # 难点：设备可用时刻与人员可用时刻必须收敛到完全相等的连续区间，才能保证同步开工
             for w in qualified_workers:
                 t_start = max(mat_ready, m.available_time, w.available_time)
                 while True:
@@ -833,7 +839,7 @@ class RuntimeBridge:
         resources: ResourceSnapshotSchema,
         sim_time: float,
     ) -> list[AgentMessageSchema]:
-        """为排程结果生成可追溯的合同网协商消息（CFP -> PROPOSE -> ACCEPT/REJECT -> INFORM）。"""
+        """构造合同网 CFP/PROPOSE/ACCEPT/REJECT 可追溯协商日志；仅供 run_schedule 调用。"""
         logs: list[AgentMessageSchema] = []
         machine_map = {m.machine_id: m for m in resources.machines}
         for t in tasks[:12]:
@@ -890,7 +896,7 @@ class RuntimeBridge:
         fixed_tasks: list[TaskSchema] | None = None,
         remaining_override: list[TaskSchema] | None = None,
     ) -> ScheduleResultSchema:
-        """执行指定调度算法并执行 10 项约束自动断言。"""
+        """算法调度核心（FIFO/启发式/多种群寻优+Pareto筛选）并执行硬断言；给 run_schedule/重调度/实验调用。"""
         t0 = time.perf_counter()
         rng = random.Random(seed)
         pareto_points: list[ParetoPointSchema] = []
@@ -1028,7 +1034,7 @@ class RuntimeBridge:
         seed: int = 42,
         apply_to_simulation: bool = True,
     ) -> ScheduleResultSchema:
-        """执行调度、自动断言、持久化方案并生成合同网协商日志。"""
+        """触发排程、落库方案与协商日志，并下发孪生状态；给 POST /api/v1/scheduling/run 调用。"""
         state = self.ensure_state(db)
         resources = ResourceRepository.load_resource_snapshot(db, current_time=self.simulation_time)
         # 将内存态中的故障窗与物料调整同步纳入资源快照
@@ -1059,7 +1065,7 @@ class RuntimeBridge:
         event_time: float,
         payload: dict[str, Any],
     ) -> RescheduleComparisonSchema:
-        """实时注入三类扰动事件并在 5 秒内完成局部滚动重调度与前后对比。"""
+        """现场实时注入三类扰动，在 <=5s 内局部滚动重排并生成前后对比；给 POST /api/v1/events/inject 调用。"""
         t_start = time.perf_counter()
         state = self.ensure_state(db)
         if self.latest_schedule is None:
@@ -1191,7 +1197,7 @@ class RuntimeBridge:
         experiment_ids: list[str] | None = None,
         seed: int = 42,
     ) -> list[ExperimentRecordSchema]:
-        """运行多场景公平对照实验（FIFO vs GA_CONTRACT_NET）并落库。"""
+        """同条件同种子运行 FIFO vs GA+合同网对照实验并落库；给 POST /api/v1/experiments/run 调用。"""
         base_orders = OrderRepository.list_all(db)
         base_resources = ResourceRepository.load_resource_snapshot(db, current_time=0.0)
 

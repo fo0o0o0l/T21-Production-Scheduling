@@ -2,6 +2,7 @@
      调用方：src/router/index.js（/monitor）。 -->
 <template>
   <div>
+    <!-- 仿真控制栏：启动、+15 分钟步进、停止与重置 -->
     <div class="t21-card" style="margin-bottom: 16px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px">
       <div>
         <span style="font-weight: 700; margin-right: 12px">仿真控制台</span>
@@ -16,6 +17,7 @@
       </div>
     </div>
 
+    <!-- 产线核心指标概览（设备运行数、故障数、订单完成数、排产任务数） -->
     <div class="t21-kpi-grid">
       <div class="t21-kpi-card">
         <div class="t21-kpi-label">设备总数 / 运行中</div>
@@ -35,6 +37,7 @@
       </div>
     </div>
 
+    <!-- 8+ 台设备实时数字孪生状态卡片矩阵 -->
     <div class="t21-card" style="margin-bottom: 16px">
       <h3 class="t21-section-title">设备孪生实时状态（≥8 台设备，3 道工序）</h3>
       <div class="machine-grid">
@@ -52,6 +55,7 @@
       </div>
     </div>
 
+    <!-- 物料补货时间窗与人员技能状态双栏表格 -->
     <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px">
       <div class="t21-card">
         <h3 class="t21-section-title">物料库存与在途补货窗</h3>
@@ -88,6 +92,7 @@ import { useSystemStore } from '@/stores/systemStore'
 
 const store = useSystemStore()
 
+// 从全局 Pinia Store 派生计算设备、订单、任务与各状态统计数；供本页 KPI 与卡片绑定
 const machines = computed(() => store.simulationState.machines || [])
 const orders = computed(() => store.simulationState.orders || [])
 const tasks = computed(() => store.simulationState.tasks || [])
@@ -95,6 +100,7 @@ const busyCount = computed(() => machines.value.filter((m) => m.status === 'BUSY
 const downCount = computed(() => machines.value.filter((m) => m.status === 'DOWN').length)
 const completedOrders = computed(() => orders.value.filter((o) => o.status === 'COMPLETED').length)
 
+/** 将设备状态枚举映射为 Element Plus Tag 颜色类型；供设备卡片徽章绑定调用。 */
 function statusTagType(status) {
   if (status === 'BUSY') return 'success'
   if (status === 'DOWN') return 'danger'

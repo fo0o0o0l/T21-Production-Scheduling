@@ -1,6 +1,7 @@
-// WebSocket 实时推送客户端（支持断线自动重连与心跳保活）
-// 调用方：src/stores/systemStore.js。
+// WebSocket 实时推送客户端类：维护与后端 /ws/simulation 的长连接、心跳保活与断线自动重连
+// 调用方：src/stores/systemStore.js（initWebSocket 实例化）。
 export class SimulationWsClient {
+  /** 初始化 WS 地址及消息/连接状态回调。 */
   constructor(onMessage, onStatusChange) {
     this.url = import.meta.env.VITE_WS_URL || 'ws://127.0.0.1:8000/ws/simulation'
     this.onMessage = onMessage
@@ -8,9 +9,11 @@ export class SimulationWsClient {
     this.ws = null
     this.pingTimer = null
     this.reconnectTimer = null
+    // 标记是否为主动关闭，防止组件销毁后仍触发 3 秒自动重连死循环
     this.manualClose = false
   }
 
+  /** 建立 WebSocket 连接并绑定收消息、断线重连事件；给 systemStore.initWebSocket 调用。 */
   connect() {
     this.manualClose = false
     if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
@@ -29,7 +32,7 @@ export class SimulationWsClient {
         const frame = JSON.parse(event.data)
         this.onMessage(frame)
       } catch {
-        // 忽略非法 JSON 帧
+        // 忽略非法 JSON 帧，防止单条坏数据打断实时推送
       }
     }
 
@@ -46,6 +49,7 @@ export class SimulationWsClient {
     }
   }
 
+  /** 每 15 秒发送一次 ping 心跳保活，防止长时间无操作被浏览器/代理断开；仅供 connect 调用。 */
   startPing() {
     this.stopPing()
     this.pingTimer = setInterval(() => {
@@ -55,6 +59,7 @@ export class SimulationWsClient {
     }, 15000)
   }
 
+  /** 清理心跳定时器；仅供 onclose 与 close 调用。 */
   stopPing() {
     if (this.pingTimer) {
       clearInterval(this.pingTimer)
@@ -62,6 +67,7 @@ export class SimulationWsClient {
     }
   }
 
+  /** 主动关闭连接并清理全部定时器；供页面卸载或手动断开时调用。 */
   close() {
     this.manualClose = true
     this.stopPing()

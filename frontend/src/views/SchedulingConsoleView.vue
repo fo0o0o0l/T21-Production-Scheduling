@@ -209,6 +209,7 @@ const disturbForm = reactive({
   restock_qty: 35
 })
 
+// 10 项硬约束校验元数据表（与后端 _runtime_bridge.validate_schedule_rules 的 C01~C10 编号严格一一对应）
 const constraintRules = [
   { id: 'C01', name: '设备无重叠' },
   { id: 'C02', name: '工艺路线顺序' },
@@ -222,31 +223,37 @@ const constraintRules = [
   { id: 'C10', name: '时长合法性' }
 ]
 
+// 提取当前方案中存在违反的约束编号集合（正常应为空集）
 const violatedRuleSet = computed(() => {
   return new Set((store.currentSchedule?.violations || []).map((v) => v.rule_id))
 })
 
+// 若用户点击了 Pareto 散点，则返回对应非支配解；否则返回 null 表示展示默认最优解
 const activeParetoPoint = computed(() => {
   if (!store.activeParetoPointId || !store.currentSchedule?.pareto_front) return null
   return store.currentSchedule.pareto_front.find((p) => p.point_id === store.activeParetoPointId) || null
 })
 
+// 驱动主甘特图渲染的任务列表（随 Pareto 预览切换而动态联动）
 const displayedTasks = computed(() => {
   if (activeParetoPoint.value) return activeParetoPoint.value.tasks
   return store.currentSchedule?.tasks || []
 })
 
+// 驱动顶部 KPI 卡片的指标值（随 Pareto 预览切换而动态联动）
 const displayedObjectives = computed(() => {
   if (activeParetoPoint.value) return activeParetoPoint.value.objectives
   return store.currentSchedule?.objective_values || null
 })
 
+// 扰动弹窗标题中文映射；供弹窗标题绑定
 const disturbTitle = computed(() => {
   if (disturbForm.event_type === 'NEW_ORDER') return '紧急插单'
   if (disturbForm.event_type === 'MACHINE_FAILURE') return '设备故障'
   return '物料短缺'
 })
 
+/** 触发后端执行选定调度算法，并自动刷新甘特图与 Agent 日志；由「生成并下发调度方案」按钮调用。 */
 async function handleRunSchedule() {
   try {
     const res = await store.runScheduling(selectedAlgorithm.value, 42)
@@ -256,11 +263,13 @@ async function handleRunSchedule() {
   }
 }
 
+/** 响应 ParetoChart 点击事件，把主甘特图与 KPI 切换为该权衡解；由 ParetoChart @select-point 触发。 */
 function handleSelectPareto(point) {
   store.activeParetoPointId = point.point_id
   ElMessage.info(`已切换预览 Pareto 方案 ${point.point_id}`)
 }
 
+/** 打开任意参数扰动注入弹窗（默认将触发时刻设为当前仿真时钟之后，符合实时因果）；由顶部 3 个扰动按钮触发。 */
 function openDisturbance(type) {
   disturbForm.event_type = type
   disturbForm.event_time = Math.max(40, Math.round(store.simulationState.simulation_time) + 15)
@@ -275,6 +284,7 @@ function openDisturbance(type) {
   disturbDialogVisible.value = true
 }
 
+/** 组装对应扰动类型的标准 payload 提交实时重调度（非预计算回放）；由弹窗「立即注入并实时重调度」按钮调用。 */
 async function submitDisturbance() {
   let payload = {}
   if (disturbForm.event_type === 'NEW_ORDER') {

@@ -2,6 +2,7 @@
      调用方：src/App.vue。 -->
 <template>
   <div class="layout-shell">
+    <!-- 左侧深蓝导航栏：品牌标识 + 5 大功能页入口 + 底部实时仿真时钟与 WS 连接灯 -->
     <aside class="sidebar">
       <div class="brand">
         <div class="brand-badge">T21</div>
@@ -32,6 +33,7 @@
       </div>
     </aside>
 
+    <!-- 右侧主工作区：顶部状态横幅 + 全局异常提示 + 子页面路由视图 -->
     <main class="main-area">
       <header class="topbar">
         <div class="page-title">{{ currentTitle }}</div>
@@ -76,20 +78,24 @@ const navItems = [
   { path: '/experiments', label: '5. 实验对比分析' }
 ]
 
+// 根据当前路由 meta.title 动态更新顶栏标题；供模板顶栏绑定使用
 const currentTitle = computed(() => route.meta?.title || '控制台')
 
+// 将 WebSocket 连接状态映射为 Element Plus Tag 颜色；供侧边栏状态灯使用
 const wsTagType = computed(() => {
   if (store.wsStatus === 'connected') return 'success'
   if (store.wsStatus === 'connecting') return 'warning'
   return 'danger'
 })
 
+// 将 WebSocket 连接状态映射为中文文本；供侧边栏状态灯使用
 const wsLabel = computed(() => {
   if (store.wsStatus === 'connected') return 'WS 已连接'
   if (store.wsStatus === 'connecting') return '连接中'
   return '未连接'
 })
 
+// 页面首次挂载时建立 WS 长连接并拉取一次全量初始数据
 onMounted(() => {
   store.initWebSocket()
   store.fetchOverview()

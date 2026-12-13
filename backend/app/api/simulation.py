@@ -11,19 +11,20 @@ from app.database.repositories import AgentEventRepository, ResourceRepository
 from app.database.session import SessionLocal, get_db
 from app.schemas import ApiResponse, SimulationStateSchema
 
+# HTTP 路由与 WebSocket 独立实例化，防止 WS 路径被加上 /api/v1/simulation 前缀
 router = APIRouter(prefix="/api/v1/simulation", tags=["simulation"])
 ws_router = APIRouter(tags=["websocket"])
 
 
 class SimulationStartRequest(BaseModel):
-    """启动仿真请求体。"""
+    """启动仿真请求体；给 POST /api/v1/simulation/start 解析参数使用。"""
 
     seed: int = 42
     step_minutes: float = Field(default=0.0, ge=0.0)
 
 
 class SimulationStepRequest(BaseModel):
-    """仿真步进请求体。"""
+    """仿真单步推进请求体；给 POST /api/v1/simulation/step 解析目标时刻或步长使用。"""
 
     until: float | None = Field(default=None, ge=0.0)
     delta_minutes: float = Field(default=15.0, gt=0.0)
@@ -31,14 +32,14 @@ class SimulationStepRequest(BaseModel):
 
 @router.get("/state", response_model=ApiResponse[SimulationStateSchema])
 def get_simulation_state(db: Session = Depends(get_db)) -> ApiResponse[SimulationStateSchema]:
-    """只读获取当前数字孪生仿真快照。"""
+    """只读返回当前数字孪生状态快照；给前端监控页轮询或测试校验调用。"""
     state = runtime_bridge.ensure_state(db)
     return ApiResponse(code=0, message="success", data=state)
 
 
 @router.get("/overview", response_model=ApiResponse[dict])
 def get_simulation_overview(db: Session = Depends(get_db)) -> ApiResponse[dict]:
-    """获取监控页全量聚合数据（含状态快照、工艺换型规则、Agent 状态与日志及过渡模式标识）。"""
+    """一次返回监控/订单/Agent 页面所需全量快照与过渡模式标识；给 frontend systemStore.fetchOverview 调用。"""
     state = runtime_bridge.ensure_state(db)
     resources = ResourceRepository.load_resource_snapshot(db, current_time=state.simulation_time)
     db_msgs = AgentEventRepository.list_messages(db, limit=100)
@@ -65,7 +66,7 @@ async def start_simulation(
     payload: SimulationStartRequest = SimulationStartRequest(),
     db: Session = Depends(get_db),
 ) -> ApiResponse[SimulationStateSchema]:
-    """启动仿真并向在线前端推送状态帧。"""
+    """启动仿真并广播 state_update；给前端 LineMonitorView「启动仿真」按钮调用。"""
     state = runtime_bridge.start(db, step_minutes=payload.step_minutes)
     await ws_manager.broadcast_json(
         {"type": "state_update", "simulation_time": state.simulation_time, "data": state.model_dump(mode="json")}
@@ -78,7 +79,7 @@ async def step_simulation(
     payload: SimulationStepRequest = SimulationStepRequest(),
     db: Session = Depends(get_db),
 ) -> ApiResponse[SimulationStateSchema]:
-    """单步推进仿真时钟并广播更新后的产线状态。"""
+    """推进仿真时钟并推送状态；给前端 LineMonitorView「步进 +15 分钟」按钮调用。"""
     state = runtime_bridge.step(db, until=payload.until, delta_minutes=payload.delta_minutes)
     await ws_manager.broadcast_json(
         {"type": "state_update", "simulation_time": state.simulation_time, "data": state.model_dump(mode="json")}
@@ -88,7 +89,7 @@ async def step_simulation(
 
 @router.post("/stop", response_model=ApiResponse[SimulationStateSchema])
 async def stop_simulation(db: Session = Depends(get_db)) -> ApiResponse[SimulationStateSchema]:
-    """暂停仿真运行并同步推送状态。"""
+    """暂停仿真并推送状态；给前端 LineMonitorView「停止」按钮调用。"""
     state = runtime_bridge.stop(db)
     await ws_manager.broadcast_json(
         {"type": "state_update", "simulation_time": state.simulation_time, "data": state.model_dump(mode="json")}
@@ -98,7 +99,7 @@ async def stop_simulation(db: Session = Depends(get_db)) -> ApiResponse[Simulati
 
 @router.post("/reset", response_model=ApiResponse[SimulationStateSchema])
 async def reset_simulation(db: Session = Depends(get_db)) -> ApiResponse[SimulationStateSchema]:
-    """重置仿真时钟到 0.0 并重新加载 SQLite 基准状态。"""
+    """重置仿真时钟到 0.0 并还原数据库基准状态；给前端 LineMonitorView「重置」按钮调用。"""
     state = runtime_bridge.reset(db)
     await ws_manager.broadcast_json(
         {"type": "state_update", "simulation_time": state.simulation_time, "data": state.model_dump(mode="json")}
@@ -108,7 +109,7 @@ async def reset_simulation(db: Session = Depends(get_db)) -> ApiResponse[Simulat
 
 @ws_router.websocket("/ws/simulation")
 async def simulation_websocket(websocket: WebSocket) -> None:
-    """实时推送仿真快照、Agent 协商与扰动重调度通知；断线异常不崩溃仿真。"""
+    """WebSocket 实时通道（建连即推首帧状态、支持 ping 心跳、异常断开安全清理）；给前端 wsClient.js 连接。"""
     await ws_manager.connect(websocket)
     try:
         with SessionLocal() as db:

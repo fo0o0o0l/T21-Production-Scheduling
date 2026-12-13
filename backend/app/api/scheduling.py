@@ -17,7 +17,7 @@ router = APIRouter(prefix="/api/v1/scheduling", tags=["scheduling"])
 
 
 class ScheduleRunRequest(BaseModel):
-    """触发调度算法执行请求体。"""
+    """触发调度算法执行请求体；给 POST /api/v1/scheduling/run 解析参数使用。"""
 
     algorithm: AlgorithmType = AlgorithmType.GA_CONTRACT_NET
     seed: int = 42
@@ -30,7 +30,7 @@ async def run_scheduling(
     payload: ScheduleRunRequest = ScheduleRunRequest(),
     db: Session = Depends(get_db),
 ) -> ApiResponse[ScheduleResultSchema]:
-    """执行指定调度算法，自动断言 10 项硬约束并下发孪生仿真。"""
+    """执行指定算法、触发 10 项约束断言并广播状态更新；给前端 SchedulingConsoleView「生成并下发调度方案」调用。"""
     result = runtime_bridge.run_schedule(
         db,
         algorithm=payload.algorithm,
@@ -46,7 +46,7 @@ async def run_scheduling(
 
 @router.get("/latest", response_model=ApiResponse[ScheduleResultSchema | None])
 def get_latest_schedule(db: Session = Depends(get_db)) -> ApiResponse[ScheduleResultSchema | None]:
-    """获取当前最新生效调度方案（若暂无内存方案则读取数据库最近一条）。"""
+    """返回当前最新调度方案（内存优先，兜底读库）；给前端页面刷新恢复甘特图调用。"""
     if runtime_bridge.latest_schedule is not None:
         return ApiResponse(code=0, message="success", data=runtime_bridge.latest_schedule)
     recent = ScheduleRepository.list_schedules(db, limit=1)
@@ -58,7 +58,7 @@ def get_schedule_detail(
     schedule_id: str,
     db: Session = Depends(get_db),
 ) -> ApiResponse[ScheduleResultSchema]:
-    """按方案 ID 查询调度结果与任务甘特明细。"""
+    """按方案 ID 查询调度详情与甘特明细；给前端或接口测试查询历史方案调用。"""
     if runtime_bridge.latest_schedule and runtime_bridge.latest_schedule.schedule_id == schedule_id:
         return ApiResponse(code=0, message="success", data=runtime_bridge.latest_schedule)
     loaded = ScheduleRepository.get_schedule(db, schedule_id)
@@ -72,7 +72,7 @@ def get_schedule_pareto(
     schedule_id: str,
     db: Session = Depends(get_db),
 ) -> ApiResponse[list[ParetoPointSchema]]:
-    """查询指定调度方案的多目标 Pareto 前沿点集。"""
+    """查询指定方案的多目标 Pareto 非支配解集；给前端 ParetoChart 散点数据加载调用。"""
     if runtime_bridge.latest_schedule and runtime_bridge.latest_schedule.schedule_id == schedule_id:
         return ApiResponse(code=0, message="success", data=runtime_bridge.latest_schedule.pareto_front)
     points = ScheduleRepository.get_pareto_front(db, schedule_id)
