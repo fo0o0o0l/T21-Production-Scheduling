@@ -15,7 +15,7 @@ from app.schemas.worker import WorkerSchema
 
 
 class TaskSchema(BaseModel):
-    """生产任务及排产结果明细契约模型。"""
+    """生产任务及排产结果明细契约模型；给甘特图、调度结果、仿真任务队列与约束校验器使用。"""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -34,7 +34,7 @@ class TaskSchema(BaseModel):
 
 
 class ConstraintViolationSchema(BaseModel):
-    """单条硬约束违反描述（C01 ~ C10）。"""
+    """单条硬约束违反描述（C01 ~ C10）；给 validate_schedule 校验器与前端断言徽章使用。"""
 
     rule_id: str = Field(..., description="约束编号 C01~C10")
     rule_name: str = Field(..., description="约束名称")
@@ -43,7 +43,7 @@ class ConstraintViolationSchema(BaseModel):
 
 
 class ObjectiveValuesSchema(BaseModel):
-    """多目标调度与仿真绩效评价指标（按第 1.3 节统一口径）。"""
+    """多目标调度与仿真绩效评价指标（第 1.3 节统一口径）；给方案评分、对比面板与实验使用。"""
 
     on_time_delivery_rate: float = Field(..., ge=0.0, le=100.0, description="按期交付率（%）")
     machine_utilization: float = Field(..., ge=0.0, le=100.0, description="设备利用率（%）")
@@ -54,7 +54,7 @@ class ObjectiveValuesSchema(BaseModel):
 
 
 class ParetoPointSchema(BaseModel):
-    """Pareto 前沿非支配解点。"""
+    """Pareto 前沿非支配解点；给多目标优化返回及前端 ParetoChart 交互切换使用。"""
 
     point_id: str
     objectives: ObjectiveValuesSchema
@@ -62,7 +62,7 @@ class ParetoPointSchema(BaseModel):
 
 
 class ScheduleResultSchema(BaseModel):
-    """调度算法与重调度统一返回结构。"""
+    """调度算法与重调度统一返回结构；给 /api/v1/scheduling/*、ScheduleRepository 与前端调度页使用。"""
 
     schedule_id: str = Field(..., min_length=1, description="调度方案 ID，如 SCH001")
     algorithm: AlgorithmType = Field(..., description="使用的调度算法")
@@ -76,7 +76,7 @@ class ScheduleResultSchema(BaseModel):
 
 
 class ResourceSnapshotSchema(BaseModel):
-    """调度算法与约束校验器所需的完整静态与动态资源输入快照。"""
+    """调度与校验所需的完整产线资源快照；给 ResourceRepository.load_resource_snapshot、算法与仿真使用。"""
 
     current_time: float = Field(default=0.0, ge=0.0, description="当前仿真时刻（分钟）")
     machines: list[MachineSchema] = Field(default_factory=list)
@@ -87,7 +87,7 @@ class ResourceSnapshotSchema(BaseModel):
 
 
 class SimulationConfigSchema(BaseModel):
-    """仿真初始化输入配置。"""
+    """仿真初始化输入配置；给仿真模块 create_simulation 入口使用。"""
 
     seed: int = 42
     orders: list[OrderSchema] = Field(default_factory=list)
@@ -95,7 +95,7 @@ class SimulationConfigSchema(BaseModel):
 
 
 class SimulationStateSchema(BaseModel):
-    """仿真器对外提供的只读数字孪生状态快照。"""
+    """仿真器对外提供的只读数字孪生状态快照；给 /api/v1/simulation/state 与 WebSocket 推送使用。"""
 
     simulation_time: float = Field(..., ge=0.0, description="当前仿真时钟（分钟）")
     machines: list[MachineSchema] = Field(default_factory=list)
@@ -106,7 +106,7 @@ class SimulationStateSchema(BaseModel):
 
 
 class RescheduleComparisonSchema(BaseModel):
-    """扰动重调度前后对比完整结构（对齐子任务 3 与实时性要求）。"""
+    """扰动重调度前后对比完整结构；给 POST /api/v1/events/inject 与前端 RescheduleDiffPanel 使用。"""
 
     event: DisturbanceEventSchema
     before_schedule_id: str
@@ -122,7 +122,7 @@ class RescheduleComparisonSchema(BaseModel):
 
 
 class BenchmarkCaseSchema(BaseModel):
-    """统一基准算例持久化与跨模块共享格式（benchmark_case.json）。"""
+    """统一基准算例持久化与跨模块共享格式；给 generate_data.py、init_database.py 与 pytest 夹具使用。"""
 
     case_name: str = "T21_BENCHMARK_CASE"
     seed: int = 42

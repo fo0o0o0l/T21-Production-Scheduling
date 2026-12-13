@@ -1,4 +1,7 @@
-"""数据访问仓储层统一导出。"""
+"""数据访问仓储层统一导出。
+
+调用方：app/services/、app/api/_runtime_bridge.py（from app.database.repositories import ...）。
+"""
 
 from app.database.repositories.agent_event_repo import AgentEventRepository
 from app.database.repositories.experiment_repo import ExperimentRepository

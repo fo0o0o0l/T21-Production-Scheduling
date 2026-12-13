@@ -10,7 +10,7 @@ from app.models.base import Base, TimestampMixin
 
 
 class OrderModel(TimestampMixin, Base):
-    """订单表（orders）。"""
+    """订单表（orders）：存储订单业务编码（唯一索引）、产品、批量、交期与状态；给 OrderRepository 与 init_database.py 使用。"""
 
     __tablename__ = "orders"
 

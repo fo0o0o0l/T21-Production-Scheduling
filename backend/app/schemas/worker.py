@@ -8,7 +8,7 @@ from app.core.constants import WorkerStatus
 
 
 class WorkerSchema(BaseModel):
-    """产线操作工/技师资源契约模型。"""
+    """产线操作工/技师资源契约模型；给 ResourceRepository、仿真与人员技能防冲突校验使用。"""
 
     model_config = ConfigDict(from_attributes=True)
 

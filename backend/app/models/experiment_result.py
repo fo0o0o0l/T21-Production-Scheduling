@@ -9,7 +9,7 @@ from app.models.base import Base, TimestampMixin
 
 
 class ExperimentResultModel(TimestampMixin, Base):
-    """20+ 组对比实验结果表（experiment_results）。"""
+    """对比实验结果表（experiment_results）：持久化 20+ 组对照实验完整指标 JSON 与断言结果；给 ExperimentRepository 使用。"""
 
     __tablename__ = "experiment_results"
 

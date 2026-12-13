@@ -8,7 +8,7 @@ from app.core.constants import AgentRole, MessageType
 
 
 class AgentMessageSchema(BaseModel):
-    """Agent 间标准通信消息结构（用于合同网日志追溯与前端展示）。"""
+    """Agent 间标准通信消息结构；给合同网日志落库（AgentEventRepository）与前端协商中心展示使用。"""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -22,7 +22,7 @@ class AgentMessageSchema(BaseModel):
 
 
 class AgentStatusSchema(BaseModel):
-    """Agent 监控视图状态描述。"""
+    """Agent 监控视图状态描述；给 /api/v1/simulation/overview 与前端 Agent 卡片使用。"""
 
     agent_id: str
     role: AgentRole
@@ -33,7 +33,7 @@ class AgentStatusSchema(BaseModel):
 
 
 class BidProposalSchema(BaseModel):
-    """设备 Agent 针对任务的投标报价（PROPOSE 载荷）。"""
+    """设备 Agent 针对任务的投标报价（PROPOSE 载荷）；给合同网 evaluate_bid 与优化器筛选使用。"""
 
     device_agent_id: str
     machine_id: str
@@ -48,7 +48,7 @@ class BidProposalSchema(BaseModel):
 
 
 class MaterialCheckResultSchema(BaseModel):
-    """物料 Agent 对任务物料齐套性的核查结果。"""
+    """物料 Agent 对任务物料齐套性的核查结果；给 check_materials 返回使用。"""
 
     feasible: bool
     earliest_available_time: float = Field(default=0.0, ge=0.0)
@@ -56,7 +56,7 @@ class MaterialCheckResultSchema(BaseModel):
 
 
 class AgentContextSchema(BaseModel):
-    """多 Agent 协商上下文快照。"""
+    """多 Agent 协商上下文快照；给 create_agent_context 与多 Agent 协同调度使用。"""
 
     simulation_time: float = 0.0
     agents: list[AgentStatusSchema] = Field(default_factory=list)

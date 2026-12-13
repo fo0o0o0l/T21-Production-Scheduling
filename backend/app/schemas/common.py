@@ -10,7 +10,7 @@ T = TypeVar("T")
 
 
 class ApiResponse(BaseModel, Generic[T]):
-    """后端统一 HTTP API 响应包装。"""
+    """后端统一 HTTP API 响应包装（code=0 表示成功）；给 main.py 异常处理器与全部 API 路由返回使用。"""
 
     code: int = 0
     message: str = "success"
@@ -18,7 +18,7 @@ class ApiResponse(BaseModel, Generic[T]):
 
 
 class TimeWindowSchema(BaseModel):
-    """时间区间结构（用于表示故障、维护或计划不可用时间窗，单位：仿真分钟）。"""
+    """时间区间结构（表示设备故障或维护不可用窗，单位：仿真分钟）；给 MachineSchema 与故障重调度使用。"""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -28,13 +28,14 @@ class TimeWindowSchema(BaseModel):
 
     @model_validator(mode="after")
     def validate_window_order(self) -> "TimeWindowSchema":
+        """校验结束时刻不早于开始时刻，防止前端或扰动注入传入倒挂时间窗。"""
         if self.end_time < self.start_time:
             raise ValueError("TimeWindowSchema.end_time 不能早于 start_time")
         return self
 
 
 class ChangeoverRuleSchema(BaseModel):
-    """序列相关换型时间规则（单位：仿真分钟）。"""
+    """序列相关换型时间规则（产品切换耗时，单位：仿真分钟）；给 ResourceSnapshotSchema 与调度算法计算换型使用。"""
 
     model_config = ConfigDict(from_attributes=True)
 

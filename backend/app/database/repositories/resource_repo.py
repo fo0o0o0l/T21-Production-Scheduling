@@ -30,17 +30,19 @@ from app.schemas import (
     WorkerSchema,
 )
 
+# 哨兵对象：用于区分“调用方未传该参数（保持原值）”与“显式传入 None（清空字段）”
 _UNSET: Any = object()
 
 
 class ResourceRepository:
-    """统一读取与维护产线静态配置与动态资源状态。"""
+    """产线静态配置与动态资源仓储类；给 OrderService、仿真/调度过渡适配器与未来业务 Service 使用。"""
 
     @staticmethod
     def _to_machine_schema(
         row: MachineModel,
         capabilities: list[MachineProcessModel],
     ) -> MachineSchema:
+        """把设备 ORM 行与工序工时映射组装为强类型 MachineSchema；仅供本类内部调用。"""
         windows_raw = json.loads(row.unavailable_windows_json or "[]")
         return MachineSchema(
             machine_id=row.machine_id,
@@ -56,7 +58,7 @@ class ResourceRepository:
 
     @staticmethod
     def list_machines(db: Session) -> list[MachineSchema]:
-        """查询全部设备及工序加工能力。"""
+        """联查 machines 与 machine_processes 返回全量设备能力；给 OrderService 与 load_resource_snapshot 调用。"""
         machines = db.scalars(select(MachineModel).order_by(MachineModel.machine_id.asc())).all()
         caps = db.scalars(
             select(MachineProcessModel).order_by(
@@ -75,7 +77,7 @@ class ResourceRepository:
 
     @staticmethod
     def get_machine(db: Session, machine_id: str) -> MachineSchema | None:
-        """按设备 ID 查询单台设备详情。"""
+        """按设备 ID 查询单台设备详情（含兼容工序与故障窗）；给本类 update_machine_state 调用。"""
         row = db.scalar(select(MachineModel).where(MachineModel.machine_id == machine_id))
         if row is None:
             return None
@@ -97,7 +99,7 @@ class ResourceRepository:
         current_task_id: Any = _UNSET,
         unavailable_windows: list[TimeWindowSchema] | None = None,
     ) -> MachineSchema | None:
-        """更新设备孪生状态、可用时间或故障不可用时间窗。"""
+        """局部更新设备状态或故障窗（_UNSET 参数保持原值，None 可清空）；给故障事件注入与测试调用。"""
         row = db.scalar(select(MachineModel).where(MachineModel.machine_id == machine_id))
         if row is None:
             return None
@@ -124,7 +126,7 @@ class ResourceRepository:
         db: Session,
         product_type: str | None = None,
     ) -> list[ProcessStepSchema]:
-        """查询产品工艺路线（联查工序名称与物料 BOM）。"""
+        """联查工序名称与工艺路线（含物料 BOM）；给 OrderService.create_order 校验产品与 load_resource_snapshot 调用。"""
         proc_names = {
             p.process_id: p.process_name
             for p in db.scalars(select(ProcessModel)).all()
@@ -157,7 +159,7 @@ class ResourceRepository:
 
     @staticmethod
     def list_changeover_rules(db: Session) -> list[ChangeoverRuleSchema]:
-        """查询序列相关换型时间矩阵。"""
+        """查询全部序列相关换型规则；给 load_resource_snapshot 调用。"""
         rows = db.scalars(
             select(ChangeoverRuleModel).order_by(
                 ChangeoverRuleModel.from_product.asc(),
@@ -168,7 +170,7 @@ class ResourceRepository:
 
     @staticmethod
     def list_materials(db: Session) -> list[MaterialSchema]:
-        """查询全部物料当前库存与在途补货计划。"""
+        """联查物料库存与按到达时间排序的在途补货计划；给 load_resource_snapshot 与本类补货更新调用。"""
         materials = db.scalars(
             select(MaterialModel).order_by(MaterialModel.material_id.asc())
         ).all()
@@ -200,7 +202,7 @@ class ResourceRepository:
         material_id: str,
         stock_quantity: float,
     ) -> MaterialSchema | None:
-        """更新指定物料当前库存数量。"""
+        """更新指定物料当前库存（下限钳位为 0.0 防负库存）；给仓储测试与库存同步调用。"""
         row = db.scalar(select(MaterialModel).where(MaterialModel.material_id == material_id))
         if row is None:
             return None
@@ -227,7 +229,7 @@ class ResourceRepository:
         material_id: str,
         arrival: MaterialArrivalSchema,
     ) -> MaterialSchema | None:
-        """为指定物料追加一条在途补货记录。"""
+        """为指定物料追加一条在途补货计划；给 _runtime_bridge 处理物料短缺补货到达时调用。"""
         row = db.scalar(select(MaterialModel).where(MaterialModel.material_id == material_id))
         if row is None:
             return None
@@ -246,7 +248,7 @@ class ResourceRepository:
 
     @staticmethod
     def list_workers(db: Session) -> list[WorkerSchema]:
-        """查询全部产线人员及技能列表。"""
+        """查询全部产线人员及其技能标签列表；给 load_resource_snapshot 调用。"""
         rows = db.scalars(select(WorkerModel).order_by(WorkerModel.worker_id.asc())).all()
         return [
             WorkerSchema(
@@ -261,7 +263,7 @@ class ResourceRepository:
 
     @staticmethod
     def load_resource_snapshot(db: Session, current_time: float = 0.0) -> ResourceSnapshotSchema:
-        """一键加载供 SimPy、Agent 与算法使用的完整资源快照。"""
+        """聚合 7 张资源表构建完整只读资源快照；给 OrderService、仿真初始化、调度算法与测试一键调用。"""
         return ResourceSnapshotSchema(
             current_time=current_time,
             machines=ResourceRepository.list_machines(db),

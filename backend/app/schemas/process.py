@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class MaterialRequirementSchema(BaseModel):
-    """单件产品某道工序对指定物料的消耗定额。"""
+    """单件产品某道工序对指定物料的消耗定额；给 ProcessStepSchema 与物料齐套检查使用。"""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -16,7 +16,7 @@ class MaterialRequirementSchema(BaseModel):
 
 
 class ProcessStepSchema(BaseModel):
-    """产品工艺路线中的单道工序定义。"""
+    """产品工艺路线中的单道工序定义（含技能与物料 BOM）；给 ResourceSnapshotSchema、仿真与调度算法使用。"""
 
     model_config = ConfigDict(from_attributes=True)
 

@@ -1,4 +1,7 @@
-"""公共 Pydantic v2 契约模型统一出口。"""
+"""公共 Pydantic v2 契约模型统一出口。
+
+调用方：全系统各模块（from app.schemas import ...）。
+"""
 
 from app.schemas.agent import (
     AgentContextSchema,

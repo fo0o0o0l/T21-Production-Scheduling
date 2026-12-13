@@ -9,7 +9,7 @@ from app.models.base import Base, TimestampMixin
 
 
 class AgentMessageModel(TimestampMixin, Base):
-    """Agent 协商消息日志表（agent_messages）。"""
+    """Agent 协商消息表（agent_messages）：持久化合同网发送方、接收方、原语与载荷 JSON；给 AgentEventRepository 使用。"""
 
     __tablename__ = "agent_messages"
 

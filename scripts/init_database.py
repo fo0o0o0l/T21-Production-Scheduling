@@ -37,7 +37,7 @@ from generate_data import generate_benchmark_case, save_benchmark_case
 
 
 def load_or_create_benchmark(benchmark_path: Path) -> BenchmarkCaseSchema:
-    """加载基准 JSON；若不存在则按默认种子 42 自动生成。"""
+    """加载基准算例 JSON（若文件缺失则自动按 seed=42 生成）；给本脚本 main() 调用。"""
     if benchmark_path.exists():
         raw = json.loads(benchmark_path.read_text(encoding="utf-8"))
         return BenchmarkCaseSchema.model_validate(raw)
@@ -47,7 +47,7 @@ def load_or_create_benchmark(benchmark_path: Path) -> BenchmarkCaseSchema:
 
 
 def seed_benchmark_data(session: Session, case: BenchmarkCaseSchema) -> None:
-    """将基准算例中的基础配置与初始订单幂等写入数据库。"""
+    """将基准算例幂等写入 SQLite（先父表后子表 + flush 防外键约束报错）；给 main() 与全部测试初始化库使用。"""
     # 1. 基础工序字典
     process_names: dict[str, str] = {}
     for step in case.resources.process_routes:
@@ -180,6 +180,7 @@ def seed_benchmark_data(session: Session, case: BenchmarkCaseSchema) -> None:
 
 
 def main() -> None:
+    """命令行入口：建齐 15 张表、写入基准算例并打印各表行数；供组员本地环境初始化运行。"""
     parser = argparse.ArgumentParser(description="初始化 T21 SQLite 数据库并写入基准算例")
     parser.add_argument("--reset", action="store_true", help="清空并重建全部表")
     parser.add_argument(
