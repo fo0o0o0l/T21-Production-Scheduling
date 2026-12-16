@@ -16,6 +16,7 @@ const props = defineProps({
   machines: { type: Array, default: () => [] },
   affectedTaskIds: { type: Array, default: () => [] },
   disturbanceTime: { type: Number, default: null },
+  currentTime: { type: Number, default: null },
   height: { type: Number, default: 360 }
 })
 
@@ -74,8 +75,26 @@ function renderChart() {
     60,
     ...taskData.map((d) => d[2]),
     ...faultData.map((d) => d[2]),
-    props.disturbanceTime || 0
+    props.disturbanceTime || 0,
+    props.currentTime || 0
   )
+
+  // 动态拼装竖向参照线（蓝线=当前仿真时钟，红虚线=历史扰动时刻）
+  const markLines = []
+  if (props.currentTime !== null && props.currentTime > 0) {
+    markLines.push({
+      xAxis: props.currentTime,
+      lineStyle: { color: '#2563eb', width: 2, type: 'solid' },
+      label: { formatter: `当前 ${Number(props.currentTime).toFixed(1)}分`, color: '#2563eb', fontWeight: 'bold' }
+    })
+  }
+  if (props.disturbanceTime !== null) {
+    markLines.push({
+      xAxis: props.disturbanceTime,
+      lineStyle: { color: '#dc2626', width: 2, type: 'dashed' },
+      label: { formatter: `扰动 t=${props.disturbanceTime}`, color: '#dc2626', fontWeight: 'bold' }
+    })
+  }
 
   const option = {
     tooltip: {
@@ -205,15 +224,7 @@ function renderChart() {
           return { type: 'group', children }
         },
         data: taskData,
-        markLine:
-          props.disturbanceTime !== null
-            ? {
-                symbol: 'none',
-                lineStyle: { color: '#dc2626', width: 2, type: 'dashed' },
-                label: { formatter: `扰动 t=${props.disturbanceTime}`, color: '#dc2626', fontWeight: 'bold' },
-                data: [{ xAxis: props.disturbanceTime }]
-              }
-            : undefined
+        markLine: markLines.length ? { symbol: 'none', data: markLines } : undefined
       }
     ]
   }
@@ -235,10 +246,12 @@ onBeforeUnmount(() => {
   chartInstance?.dispose()
 })
 
-// 监听外部传入的任务、设备故障窗与扰动变更，实时重绘
-watch(() => [props.tasks, props.machines, props.affectedTaskIds, props.disturbanceTime], renderChart, {
-  deep: true
-})
+// 监听外部传入的任务、设备故障窗、扰动及仿真时钟变更，实时重绘
+watch(
+  () => [props.tasks, props.machines, props.affectedTaskIds, props.disturbanceTime, props.currentTime],
+  renderChart,
+  { deep: true }
+)
 </script>
 
 <style scoped>
