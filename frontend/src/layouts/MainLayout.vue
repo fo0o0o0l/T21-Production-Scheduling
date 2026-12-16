@@ -73,7 +73,7 @@ const store = useSystemStore()
 const navItems = [
   { path: '/monitor', label: '1. 产线数字孪生监控' },
   { path: '/orders', label: '2. 订单与资源管理' },
-  { path: '/agents', label: '3. 多 Agent 协商中心' },
+  { path: '/agents', label: '3. 多智能体协同中心' },
   { path: '/scheduling', label: '4. 智能调度与实时重调度' },
   { path: '/experiments', label: '5. 实验对比分析' }
 ]
@@ -88,11 +88,11 @@ const wsTagType = computed(() => {
   return 'danger'
 })
 
-// 将 WebSocket 连接状态映射为中文文本；供侧边栏状态灯使用
+// 将实时推送连接状态映射为中文文本；供侧边栏状态灯使用
 const wsLabel = computed(() => {
-  if (store.wsStatus === 'connected') return 'WS 已连接'
+  if (store.wsStatus === 'connected') return '实时推送正常'
   if (store.wsStatus === 'connecting') return '连接中'
-  return '未连接'
+  return '已断开'
 })
 
 // 页面首次挂载时建立 WS 长连接并拉取一次全量初始数据

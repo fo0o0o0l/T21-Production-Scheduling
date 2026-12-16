@@ -6,7 +6,7 @@
     <div class="t21-card" style="margin-bottom: 16px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px">
       <div style="display: flex; align-items: center; gap: 10px">
         <span style="font-weight: 700">对照实验控制台</span>
-        <el-tag type="info">FIFO vs GA_CONTRACT_NET 同条件公平对比</el-tag>
+        <el-tag type="info">先到先排基准 vs 智能协同调度（同条件公平对比）</el-tag>
       </div>
       <div style="display: flex; gap: 8px">
         <el-button type="primary" :loading="store.loading" @click="handleRunExperiments">运行对比实验并入库</el-button>
@@ -17,11 +17,11 @@
     <!-- 实验组汇总统计卡（直接对齐任务书 >=15% / >=10% 验收标准） -->
     <div v-if="summaryStats" class="t21-kpi-grid">
       <div class="t21-kpi-card">
-        <div class="t21-kpi-label">FIFO 平均按期交付率</div>
+        <div class="t21-kpi-label">先到先排平均按期交付率</div>
         <div class="t21-kpi-value">{{ summaryStats.fifoOnTime }}%</div>
       </div>
       <div class="t21-kpi-card">
-        <div class="t21-kpi-label">GA+合同网 平均按期交付率</div>
+        <div class="t21-kpi-label">智能协同平均按期交付率</div>
         <div class="t21-kpi-value" style="color: #2563eb">{{ summaryStats.gaOnTime }}%</div>
       </div>
       <div class="t21-kpi-card">
@@ -52,15 +52,19 @@
       </div>
       <el-table :data="store.experimentRecords" size="small" border stripe max-height="360">
         <el-table-column prop="experiment_id" label="实验组" width="85" />
-        <el-table-column prop="scenario" label="场景" width="130" />
-        <el-table-column prop="algorithm" label="算法" width="145" />
+        <el-table-column label="测试场景" width="130">
+          <template #default="{ row }">{{ formatScenario(row.scenario) }}</template>
+        </el-table-column>
+        <el-table-column label="调度算法" width="185">
+          <template #default="{ row }">{{ formatAlgorithm(row.algorithm) }}</template>
+        </el-table-column>
         <el-table-column prop="seed" label="种子" width="65" />
         <el-table-column prop="on_time_rate" label="交付率(%)" width="90" />
         <el-table-column prop="on_time_rel_vs_fifo" label="相对提升(%)" width="100" />
         <el-table-column prop="machine_utilization" label="利用率(%)" width="90" />
         <el-table-column prop="changeover_count" label="换型次数" width="85" />
-        <el-table-column prop="makespan" label="Makespan" width="90" />
-        <el-table-column prop="reschedule_seconds" label="耗时(s)" width="80" />
+        <el-table-column prop="makespan" label="总完工时长" width="95" />
+        <el-table-column prop="reschedule_seconds" label="耗时(秒)" width="85" />
         <el-table-column label="自动断言" width="90">
           <template #default="{ row }">
             <el-tag size="small" :type="row.assert_passed ? 'success' : 'danger'">
@@ -78,6 +82,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import * as echarts from 'echarts'
 import { ElMessage } from 'element-plus'
 import { useSystemStore } from '@/stores/systemStore'
+import { formatAlgorithm, formatScenario } from '@/utils/labels'
 
 const store = useSystemStore()
 const chartRef = ref(null)
@@ -105,9 +110,14 @@ const summaryStats = computed(() => {
   }
 })
 
-/** 绘制 FIFO vs GA+合同网交付率/利用率柱状对比图；由 loadResults、handleRunExperiments 与 watch 调用。 */
+/** 绘制 先到先排 vs 智能协同 交付率/利用率柱状对比图；切页重挂载时自动校验并重建 DOM 绑定。 */
 function renderChart() {
   if (!chartRef.value) return
+  if (chartInstance && chartInstance.getDom() !== chartRef.value) {
+    resizeObserver?.disconnect()
+    chartInstance.dispose()
+    chartInstance = null
+  }
   if (!chartInstance) {
     chartInstance = echarts.init(chartRef.value)
     resizeObserver = new ResizeObserver(() => chartInstance?.resize())
@@ -122,15 +132,15 @@ function renderChart() {
   chartInstance.setOption(
     {
       tooltip: { trigger: 'axis' },
-      legend: { data: ['FIFO 交付率', 'GA+合同网 交付率', 'FIFO 利用率', 'GA+合同网 利用率'] },
+      legend: { data: ['先到先排 交付率', '智能协同 交付率', '先到先排 利用率', '智能协同 利用率'] },
       grid: { left: 48, right: 24, top: 40, bottom: 32 },
       xAxis: { type: 'category', data: expIds },
       yAxis: { type: 'value', max: 100, name: '%' },
       series: [
-        { name: 'FIFO 交付率', type: 'bar', data: expIds.map((id) => fifoMap[id]?.on_time_rate ?? 0), itemStyle: { color: '#94a3b8' } },
-        { name: 'GA+合同网 交付率', type: 'bar', data: expIds.map((id) => gaMap[id]?.on_time_rate ?? 0), itemStyle: { color: '#2563eb' } },
-        { name: 'FIFO 利用率', type: 'bar', data: expIds.map((id) => fifoMap[id]?.machine_utilization ?? 0), itemStyle: { color: '#cbd5e1' } },
-        { name: 'GA+合同网 利用率', type: 'bar', data: expIds.map((id) => gaMap[id]?.machine_utilization ?? 0), itemStyle: { color: '#059669' } }
+        { name: '先到先排 交付率', type: 'bar', data: expIds.map((id) => fifoMap[id]?.on_time_rate ?? 0), itemStyle: { color: '#94a3b8' } },
+        { name: '智能协同 交付率', type: 'bar', data: expIds.map((id) => gaMap[id]?.on_time_rate ?? 0), itemStyle: { color: '#2563eb' } },
+        { name: '先到先排 利用率', type: 'bar', data: expIds.map((id) => fifoMap[id]?.machine_utilization ?? 0), itemStyle: { color: '#cbd5e1' } },
+        { name: '智能协同 利用率', type: 'bar', data: expIds.map((id) => gaMap[id]?.machine_utilization ?? 0), itemStyle: { color: '#059669' } }
       ]
     },
     true

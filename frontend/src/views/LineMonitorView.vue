@@ -4,10 +4,11 @@
   <div>
     <!-- 仿真控制栏：启动、+15 分钟步进、停止与重置 -->
     <div class="t21-card" style="margin-bottom: 16px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px">
-      <div>
-        <span style="font-weight: 700; margin-right: 12px">仿真控制台</span>
-        <el-tag :type="store.running ? 'success' : 'info'">{{ store.running ? '运行中' : '已暂停' }}</el-tag>
-        <span style="margin-left: 14px; color: #475569">当前时钟：<b>{{ store.simulationState.simulation_time.toFixed(1) }}</b> 分钟</span>
+      <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
+        <span style="font-weight: 700">仿真控制台</span>
+        <el-tag :type="store.running ? 'success' : 'info'">{{ store.running ? '自动推演中' : '已暂停' }}</el-tag>
+        <span style="color: #475569">当前时钟：<b>{{ store.simulationState.simulation_time.toFixed(1) }}</b> 分钟</span>
+        <span v-if="!tasks.length" style="font-size: 12px; color: #64748b">（提示：点击「启动仿真」将自动生成智能排程并推进）</span>
       </div>
       <div style="display: flex; gap: 8px">
         <el-button type="primary" @click="store.startSim">启动仿真</el-button>
@@ -43,13 +44,13 @@
       <div class="machine-grid">
         <div v-for="m in machines" :key="m.machine_id" class="machine-card" :class="`status-${m.status}`">
           <div class="machine-head">
-            <strong>{{ m.machine_id }}</strong>
-            <el-tag size="small" :type="statusTagType(m.status)">{{ m.status }}</el-tag>
+            <strong>{{ m.machine_id }} · {{ formatMachineType(m.machine_type) }}</strong>
+            <el-tag size="small" :type="statusTagType(m.status)">{{ formatMachineStatus(m.status) }}</el-tag>
           </div>
-          <div class="machine-meta">类型：{{ m.machine_type }} | 工序：{{ m.process_ids.join(', ') }}</div>
-          <div class="machine-meta">当前产品：{{ m.current_product_type || '空闲' }} | 当前任务：{{ m.current_task_id || '-' }}</div>
+          <div class="machine-meta">支持工序：{{ formatProcessList(m.process_ids) }}</div>
+          <div class="machine-meta">当前产品：{{ m.current_product_type ? `产品 ${m.current_product_type}` : '空闲待命' }} | 加工任务：{{ m.current_task_id || '-' }}</div>
           <div v-if="m.unavailable_windows?.length" class="machine-fault">
-            故障窗：{{ m.unavailable_windows.map((w) => `${w.start_time}~${w.end_time}`).join(', ') }}
+            停机时间窗：{{ m.unavailable_windows.map((w) => `${w.start_time}~${w.end_time}分`).join('，') }}
           </div>
         </div>
       </div>
@@ -74,12 +75,14 @@
       <div class="t21-card">
         <h3 class="t21-section-title">产线人员资源与技能矩阵</h3>
         <el-table :data="store.simulationState.workers" size="small" border>
-          <el-table-column prop="worker_id" label="人员 ID" width="90" />
-          <el-table-column prop="worker_name" label="姓名" width="80" />
+          <el-table-column prop="worker_id" label="人员 ID" width="85" />
+          <el-table-column prop="worker_name" label="姓名" width="75" />
           <el-table-column label="掌握技能" min-width="150">
-            <template #default="{ row }">{{ (row.skill_types || []).join(', ') }}</template>
+            <template #default="{ row }">{{ (row.skill_types || []).map(formatSkill).join('、') }}</template>
           </el-table-column>
-          <el-table-column prop="status" label="状态" width="85" />
+          <el-table-column label="当前状态" width="95">
+            <template #default="{ row }">{{ formatWorkerStatus(row.status) }}</template>
+          </el-table-column>
         </el-table>
       </div>
     </div>
@@ -89,6 +92,13 @@
 <script setup>
 import { computed } from 'vue'
 import { useSystemStore } from '@/stores/systemStore'
+import {
+  formatMachineStatus,
+  formatMachineType,
+  formatProcessList,
+  formatSkill,
+  formatWorkerStatus
+} from '@/utils/labels'
 
 const store = useSystemStore()
 

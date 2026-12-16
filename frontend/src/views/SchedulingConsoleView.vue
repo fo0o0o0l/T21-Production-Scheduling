@@ -6,11 +6,11 @@
     <div class="t21-card" style="margin-bottom: 16px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px">
       <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
         <span style="font-weight: 700">调度算法：</span>
-        <el-select v-model="selectedAlgorithm" style="width: 220px">
-          <el-option label="GA_CONTRACT_NET（多目标协同）" value="GA_CONTRACT_NET" />
-          <el-option label="NSGA2（多目标前沿）" value="NSGA2" />
-          <el-option label="HEURISTIC（交期+换型启发式）" value="HEURISTIC" />
-          <el-option label="FIFO（规则基准）" value="FIFO" />
+        <el-select v-model="selectedAlgorithm" style="width: 240px">
+          <el-option label="智能协同调度（遗传+合同网）" value="GA_CONTRACT_NET" />
+          <el-option label="多目标帕累托寻优（NSGA2）" value="NSGA2" />
+          <el-option label="交期换型启发式（EDD）" value="HEURISTIC" />
+          <el-option label="先到先排基准（FIFO）" value="FIFO" />
         </el-select>
         <el-button type="primary" :loading="store.loading" @click="handleRunSchedule">生成并下发调度方案</el-button>
       </div>
@@ -67,7 +67,7 @@
       <div class="t21-section-title">
         <span>
           产线调度甘特图（方案 {{ store.currentSchedule?.schedule_id || '未生成' }}
-          <template v-if="store.activeParetoPointId"> · 预览 Pareto 解 {{ store.activeParetoPointId }}</template>）
+          <template v-if="store.activeParetoPointId"> · 预览帕累托解 {{ store.activeParetoPointId }}</template>）
         </span>
         <div style="display: flex; gap: 8px; align-items: center; font-size: 12px; color: #64748b">
           <span>色块：A蓝 / B绿 / C橙 / D紫 | 琥珀前置段：换型 | 红框阴影：故障窗</span>
@@ -87,11 +87,11 @@
       />
     </div>
 
-    <!-- Pareto 前沿交互图 -->
+    <!-- 帕累托多目标前沿交互图 -->
     <div v-if="store.currentSchedule?.pareto_front?.length" class="t21-card">
       <div class="t21-section-title">
-        <span>多目标优化 Pareto 前沿（点击散点可即时预览不同权衡解）</span>
-        <el-tag type="info">共 {{ store.currentSchedule.pareto_front.length }} 个非支配解</el-tag>
+        <span>多目标优化帕累托前沿（点击散点可即时预览不同权衡解）</span>
+        <el-tag type="info">共 {{ store.currentSchedule.pareto_front.length }} 个非支配候选解</el-tag>
       </div>
       <ParetoChart
         :points="store.currentSchedule.pareto_front"
@@ -136,7 +136,7 @@
               <el-option
                 v-for="m in store.simulationState.machines"
                 :key="m.machine_id"
-                :label="`${m.machine_id} (${m.machine_type})`"
+                :label="`${m.machine_id}（${formatMachineType(m.machine_type)}）`"
                 :value="m.machine_id"
               />
             </el-select>
@@ -180,17 +180,17 @@
 </template>
 
 <script setup>
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import GanttChart from '@/components/GanttChart.vue'
 import ParetoChart from '@/components/ParetoChart.vue'
 import RescheduleDiffPanel from '@/components/RescheduleDiffPanel.vue'
 import { useSystemStore } from '@/stores/systemStore'
+import { formatMachineType } from '@/utils/labels'
 
 const store = useSystemStore()
 const selectedAlgorithm = ref('GA_CONTRACT_NET')
 const disturbDialogVisible = ref(false)
-let orderCounter = 16
 
 const disturbForm = reactive({
   event_type: 'NEW_ORDER',
@@ -202,12 +202,32 @@ const disturbForm = reactive({
   due_time: 210,
   machine_id: 'M002',
   down_end: 135,
-  reason: 'spindle_overheat',
+  reason: '主轴过热停机',
   material_id: 'MAT001',
   shortage_qty: 20,
   restock_time: 145,
   restock_qty: 35
 })
+
+// 联动保障故障结束、插单交期与补货时刻均合法，防止参数倒挂触发 422 报错
+watch(
+  () => disturbForm.event_time,
+  (t) => {
+    if (disturbForm.down_end <= t) disturbForm.down_end = t + 60
+    if (disturbForm.due_time < t + 20) disturbForm.due_time = t + 135
+    if (disturbForm.restock_time <= t) disturbForm.restock_time = t + 40
+  }
+)
+
+/** 扫描已有订单编号最大值，生成不重复的新插单编号（如 O016、O017）。 */
+function nextAvailableOrderId() {
+  let maxNum = 15
+  for (const o of store.simulationState.orders || []) {
+    const m = /^O(\d+)$/.exec(o.order_id || '')
+    if (m) maxNum = Math.max(maxNum, Number(m[1]))
+  }
+  return `O${String(maxNum + 1).padStart(3, '0')}`
+}
 
 // 10 项硬约束校验元数据表（与后端 _runtime_bridge.validate_schedule_rules 的 C01~C10 编号严格一一对应）
 const constraintRules = [
@@ -263,18 +283,18 @@ async function handleRunSchedule() {
   }
 }
 
-/** 响应 ParetoChart 点击事件，把主甘特图与 KPI 切换为该权衡解；由 ParetoChart @select-point 触发。 */
+/** 响应 ParetoChart 点击事件，把主甘特图与指标卡切换为该权衡解；由 ParetoChart @select-point 触发。 */
 function handleSelectPareto(point) {
   store.activeParetoPointId = point.point_id
-  ElMessage.info(`已切换预览 Pareto 方案 ${point.point_id}`)
+  ElMessage.info(`已切换预览帕累托方案 ${point.point_id}`)
 }
 
-/** 打开任意参数扰动注入弹窗（默认将触发时刻设为当前仿真时钟之后，符合实时因果）；由顶部 3 个扰动按钮触发。 */
+/** 打开任意参数扰动注入弹窗（动态生成不冲突订单号与合法触发时刻）；由顶部 3 个扰动按钮触发。 */
 function openDisturbance(type) {
   disturbForm.event_type = type
   disturbForm.event_time = Math.max(40, Math.round(store.simulationState.simulation_time) + 15)
   if (type === 'NEW_ORDER') {
-    disturbForm.order_id = `O0${orderCounter}`
+    disturbForm.order_id = nextAvailableOrderId()
     disturbForm.due_time = disturbForm.event_time + 135
   } else if (type === 'MACHINE_FAILURE') {
     disturbForm.down_end = disturbForm.event_time + 60
@@ -284,7 +304,7 @@ function openDisturbance(type) {
   disturbDialogVisible.value = true
 }
 
-/** 组装对应扰动类型的标准 payload 提交实时重调度（非预计算回放）；由弹窗「立即注入并实时重调度」按钮调用。 */
+/** 组装对应扰动类型的标准 payload 提交实时重调度；由弹窗「立即注入并实时重调度」按钮调用。 */
 async function submitDisturbance() {
   let payload = {}
   if (disturbForm.event_type === 'NEW_ORDER') {
@@ -298,7 +318,6 @@ async function submitDisturbance() {
         due_time: disturbForm.due_time
       }
     }
-    orderCounter += 1
   } else if (disturbForm.event_type === 'MACHINE_FAILURE') {
     payload = {
       machine_id: disturbForm.machine_id,

@@ -258,10 +258,18 @@ class RuntimeBridge:
                 # 仅登记初始未排状态或已入库任务清单供只读快照展示
                 sim._tasks = [t.model_copy(deep=True) for t in tasks]
             self._sim = sim
+        else:
+            # 将通过 /api/v1/orders 新建的数据库订单增量同步进当前 SimPy 实例，避免前端添单后列表不刷新
+            db_orders = OrderRepository.list_all(db)
+            for o in db_orders:
+                if o.order_id not in self._sim._order_by_id:
+                    copied = o.model_copy(deep=True)
+                    self._sim.orders.append(copied)
+                    self._sim._order_by_id[copied.order_id] = copied
         return get_simulation_state(self._sim)
 
     def reset(self, db: Session) -> SimulationStateSchema:
-        """将仿真时钟清零并清空内存运行态缓存，重新从 SQLite 加载基准初始数据重建 SimPy 仿真实例。
+        """将仿真时钟清零并清空内存运行态缓存，清理数据库遗留故障窗后重建干净 t=0 SimPy 实例。
 
         【调用方】`POST /api/v1/simulation/reset`、测试夹具初始化环境。
         """
@@ -269,9 +277,31 @@ class RuntimeBridge:
         self.simulation_time = 0.0
         self.latest_schedule = None
         self.agent_messages = []
-        self._sim = None
         self._material_adjustments = defaultdict(list)
-        return self.ensure_state(db)
+
+        # 重置时清理数据库里因之前演示遗留的设备故障停机窗与状态，确保下次演示从干净产线起步
+        for m in ResourceRepository.list_machines(db):
+            if m.unavailable_windows or m.status != MachineStatus.IDLE or m.current_task_id is not None:
+                ResourceRepository.update_machine_state(
+                    db,
+                    m.machine_id,
+                    status=MachineStatus.IDLE,
+                    available_time=0.0,
+                    current_product_type=None,
+                    current_task_id=None,
+                    unavailable_windows=[],
+                )
+
+        orders = OrderRepository.list_all(db)
+        snapshot = ResourceRepository.load_resource_snapshot(db, current_time=0.0)
+        self._sim = create_simulation(
+            SimulationConfigSchema(
+                seed=42,
+                orders=orders,
+                resources=snapshot,
+            )
+        )
+        return get_simulation_state(self._sim)
 
     def start(self, db: Session, step_minutes: float = 0.0) -> SimulationStateSchema:
         """启动仿真运行标志，若 `step_minutes > 0` 则顺便调用 `step()` 推进对应仿真分钟。
