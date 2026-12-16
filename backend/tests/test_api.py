@@ -325,3 +325,55 @@ def test_single_port_spa_hosting_and_api_isolation(tmp_path: Path) -> None:
         assert api_missing.status_code == 404
         assert api_missing.json()["code"] == 4040
 
+
+def test_factory_reset_restores_benchmark_and_clears_history(api_client: TestClient) -> None:
+    """回归验证：一键恢复初始数据会清库并重建 15 订单与空闲产线，重启后端也不会回显旧方案。"""
+    # 先写入新增订单、排产方案、扰动事件和对照实验记录
+    create_resp = api_client.post(
+        "/api/v1/orders",
+        json={"product_type": "C", "quantity": 10, "priority": 1, "release_time": 0.0, "due_time": 200.0},
+    )
+    assert create_resp.status_code == 200
+    assert len(api_client.get("/api/v1/orders").json()["data"]) == 16
+
+    sched_resp = api_client.post("/api/v1/scheduling/run", json={"algorithm": "GA_CONTRACT_NET", "seed": 42})
+    assert sched_resp.status_code == 200
+
+    evt_resp = api_client.post(
+        "/api/v1/events/inject",
+        json={
+            "event_type": "MACHINE_FAILURE",
+            "event_time": 30.0,
+            "payload": {"machine_id": "M001", "down_start": 30.0, "down_end": 75.0, "reason": "bearing"},
+        },
+    )
+    assert evt_resp.status_code == 200
+
+    exp_resp = api_client.post("/api/v1/experiments/run", json={"experiment_ids": ["EXP001"], "seed": 42})
+    assert exp_resp.status_code == 200
+    assert len(api_client.get("/api/v1/experiments/results").json()["data"]) == 2
+
+    # 调用一键恢复初始数据接口
+    reset_resp = api_client.post("/api/v1/simulation/factory-reset")
+    assert reset_resp.status_code == 200
+    reset_state = reset_resp.json()["data"]
+    assert reset_state["simulation_time"] == 0.0
+    assert len(reset_state["orders"]) == 15
+    assert reset_state["tasks"] == []
+    assert all(m["status"] == "IDLE" and m["unavailable_windows"] == [] for m in reset_state["machines"])
+
+    # 验证全部历史表已清空且订单恢复为 15 条基准订单
+    assert len(api_client.get("/api/v1/orders").json()["data"]) == 15
+    assert api_client.get("/api/v1/events").json()["data"] == []
+    assert api_client.get("/api/v1/agents/messages").json()["data"] == []
+    assert api_client.get("/api/v1/experiments/results").json()["data"] == []
+
+    # 模拟服务冷重启：清空内存后拉取 overview，确认不会再恢复旧方案
+    runtime_bridge._sim = None
+    runtime_bridge.latest_schedule = None
+    overview = api_client.get("/api/v1/simulation/overview").json()["data"]
+    assert overview["latest_schedule"] is None
+    assert len(overview["state"]["orders"]) == 15
+    assert overview["state"]["tasks"] == []
+
+

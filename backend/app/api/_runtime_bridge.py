@@ -21,6 +21,9 @@ from __future__ import annotations
 
 from collections import defaultdict
 from copy import deepcopy
+import json
+from pathlib import Path
+import sys
 import time
 from typing import Any
 from fastapi import WebSocket
@@ -49,9 +52,27 @@ from app.database.repositories import (
     ScheduleRepository,
 )
 from app.experiments import run_batch as d_run_batch
+from app.models import (
+    AgentMessageModel,
+    ChangeoverRuleModel,
+    ExperimentResultModel,
+    MachineModel,
+    MachineProcessModel,
+    MaterialArrivalModel,
+    MaterialModel,
+    OrderModel,
+    ProcessModel,
+    ProductionTaskModel,
+    ProductRouteModel,
+    ScheduleDetailModel,
+    SchedulePlanModel,
+    SimulationEventModel,
+    WorkerModel,
+)
 from app.schemas import (
     AgentMessageSchema,
     AgentStatusSchema,
+    BenchmarkCaseSchema,
     DisturbanceEventSchema,
     ExperimentRecordSchema,
     MachineFailurePayloadSchema,
@@ -76,6 +97,159 @@ from app.simulation import (
     inject_simulation_event,
     run_simulation,
 )
+
+
+def _load_benchmark_case() -> BenchmarkCaseSchema:
+    """读取项目出厂基准算例 JSON；若磁盘文件缺失则现场按 `seed=42` 生成并落盘。
+
+    【调用方】`RuntimeBridge.factory_reset()`（一键恢复初始数据时重建 15 订单 + 8 设备基准产线）。
+    """
+    project_root = Path(__file__).resolve().parents[3]
+    benchmark_path = project_root / "data" / "generated" / "benchmark_case.json"
+    if benchmark_path.is_file():
+        raw = json.loads(benchmark_path.read_text(encoding="utf-8"))
+        return BenchmarkCaseSchema.model_validate(raw)
+
+    scripts_dir = project_root / "scripts"
+    if str(scripts_dir) not in sys.path:
+        sys.path.insert(0, str(scripts_dir))
+    from generate_data import generate_benchmark_case, save_benchmark_case
+
+    case = generate_benchmark_case(seed=42)
+    if benchmark_path.parent.exists():
+        save_benchmark_case(case, benchmark_path)
+    return case
+
+
+def _seed_benchmark_into_session(db: Session, case: BenchmarkCaseSchema) -> None:
+    """在当前数据库会话中按外键依赖拓扑清空全部 15 张表并重新灌入基准算例。
+
+    【为什么采用“按逆外键顺序清行 + 正序重写”，而不是直接 `Base.metadata.drop_all()`？】
+    1. 在运行时接口（可能与内存 SQLite `StaticPool` 或并发连接共用连接池）里直接执行 `DROP TABLE` 容易触发表锁；
+    2. 按子表到父表的严格顺序 `delete()` 行记录后再按父表到子表写入并 `commit()`，
+       既能在 `PRAGMA foreign_keys=ON` 下零报错清库，又能同时完美兼容生产文件库与 pytest 内存隔离库。
+    【调用方】`RuntimeBridge.factory_reset()`。
+    """
+    # 步骤 1：逆外键依赖顺序（先子表、后父表）清空全部 15 张表记录
+    clear_order = (
+        ScheduleDetailModel,
+        ProductionTaskModel,
+        SchedulePlanModel,
+        AgentMessageModel,
+        SimulationEventModel,
+        ExperimentResultModel,
+        MaterialArrivalModel,
+        MachineProcessModel,
+        ProductRouteModel,
+        ChangeoverRuleModel,
+        OrderModel,
+        MachineModel,
+        MaterialModel,
+        WorkerModel,
+        ProcessModel,
+    )
+    for model_cls in clear_order:
+        db.query(model_cls).delete()
+    db.flush()
+
+    # 步骤 2：正外键依赖顺序重新写入基础配置与 15 张初始待排订单
+    process_names = {step.process_id: step.process_name for step in case.resources.process_routes}
+    for proc_id, proc_name in sorted(process_names.items()):
+        db.add(ProcessModel(process_id=proc_id, process_name=proc_name))
+    db.flush()
+
+    for m in case.resources.machines:
+        db.add(
+            MachineModel(
+                machine_id=m.machine_id,
+                machine_type=m.machine_type,
+                status=m.status.value,
+                available_time=m.available_time,
+                current_product_type=m.current_product_type,
+                current_task_id=m.current_task_id,
+                unavailable_windows_json=json.dumps(
+                    [w.model_dump(mode="json") for w in m.unavailable_windows],
+                    ensure_ascii=False,
+                ),
+            )
+        )
+        db.flush()
+        for proc_id in m.process_ids:
+            db.add(
+                MachineProcessModel(
+                    machine_id=m.machine_id,
+                    process_id=proc_id,
+                    unit_processing_time=m.processing_times[proc_id],
+                )
+            )
+
+    for step in case.resources.process_routes:
+        db.add(
+            ProductRouteModel(
+                product_type=step.product_type,
+                sequence_no=step.sequence_no,
+                process_id=step.process_id,
+                required_skill=step.required_skill,
+                required_workers=step.required_workers,
+                material_reqs_json=json.dumps(
+                    [r.model_dump(mode="json") for r in step.material_requirements],
+                    ensure_ascii=False,
+                ),
+            )
+        )
+
+    for rule in case.resources.changeover_rules:
+        db.add(
+            ChangeoverRuleModel(
+                from_product=rule.from_product,
+                to_product=rule.to_product,
+                setup_time=rule.setup_time,
+            )
+        )
+
+    for mat in case.resources.materials:
+        db.add(
+            MaterialModel(
+                material_id=mat.material_id,
+                material_name=mat.material_name,
+                stock_quantity=mat.stock_quantity,
+            )
+        )
+        db.flush()
+        for arr in mat.replenishments:
+            db.add(
+                MaterialArrivalModel(
+                    material_id=mat.material_id,
+                    arrival_time=arr.arrival_time,
+                    quantity=arr.quantity,
+                )
+            )
+
+    for w in case.resources.workers:
+        db.add(
+            WorkerModel(
+                worker_id=w.worker_id,
+                worker_name=w.worker_name,
+                skill_types_json=json.dumps(w.skill_types, ensure_ascii=False),
+                status=w.status.value,
+                available_time=w.available_time,
+            )
+        )
+
+    for o in case.orders:
+        db.add(
+            OrderModel(
+                order_id=o.order_id,
+                product_type=o.product_type,
+                quantity=o.quantity,
+                priority=o.priority,
+                release_time=o.release_time,
+                due_time=o.due_time,
+                status=o.status.value,
+            )
+        )
+
+    db.commit()
 
 
 class ConnectionManager:
@@ -293,6 +467,38 @@ class RuntimeBridge:
                     current_task_id=None,
                     unavailable_windows=[],
                 )
+
+        orders = OrderRepository.list_all(db)
+        snapshot = ResourceRepository.load_resource_snapshot(db, current_time=0.0)
+        self._sim = create_simulation(
+            SimulationConfigSchema(
+                seed=42,
+                orders=orders,
+                resources=snapshot,
+            )
+        )
+        return get_simulation_state(self._sim)
+
+    def factory_reset(self, db: Session) -> SimulationStateSchema:
+        """一键恢复初始基准数据：清空全部历史业务数据并重建出厂 15 订单与 t=0 空闲产线。
+
+        【与 `reset()` 的区别】
+        - `reset()` 仅将仿真时钟归零并清除设备故障窗，保留新建订单、历史排产方案、扰动与实验数据；
+        - `factory_reset()` 会彻底重置全库 15 张表为初始基准算例，并将方案/事件/消息流水号归零，
+          使得刷新网页或重启服务后均从全新演示起点开始。
+        【调用方】`POST /api/v1/simulation/factory-reset`。
+        """
+        case = _load_benchmark_case()
+        _seed_benchmark_into_session(db, case)
+
+        self.running = False
+        self.simulation_time = 0.0
+        self.latest_schedule = None
+        self.agent_messages = []
+        self._schedule_seq = 0
+        self._event_seq = 0
+        self._msg_seq = 0
+        self._material_adjustments = defaultdict(list)
 
         orders = OrderRepository.list_all(db)
         snapshot = ResourceRepository.load_resource_snapshot(db, current_time=0.0)

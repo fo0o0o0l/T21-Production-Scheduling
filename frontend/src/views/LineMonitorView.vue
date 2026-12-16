@@ -19,7 +19,7 @@
         <el-button type="primary" :loading="store.loading" @click="handleStart">启动仿真</el-button>
         <el-button type="success" plain :loading="store.loading" @click="handleStep(15)">步进 +15 分钟</el-button>
         <el-button type="warning" plain @click="handleStop">停止</el-button>
-        <el-button type="danger" plain :loading="store.loading" @click="handleReset">重置</el-button>
+        <el-button type="danger" plain :loading="store.loading" @click="handleReset">重置仿真</el-button>
       </div>
     </div>
 

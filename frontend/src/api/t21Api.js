@@ -19,6 +19,8 @@ export const t21Api = {
   stopSimulation: () => http.post('/simulation/stop'),
   /** 重置仿真时钟与状态；给 systemStore.resetSim 调用。 */
   resetSimulation: () => http.post('/simulation/reset'),
+  /** 一键恢复出厂基准数据；给 systemStore.factoryReset 调用。 */
+  factoryResetSimulation: () => http.post('/simulation/factory-reset'),
 
   /** 执行指定调度算法并下发仿真；给 systemStore.runScheduling 调用。 */
   runScheduling: (payload) => http.post('/scheduling/run', payload),

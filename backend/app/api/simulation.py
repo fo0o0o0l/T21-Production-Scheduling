@@ -143,7 +143,7 @@ async def stop_simulation(db: Session = Depends(get_db)) -> ApiResponse[Simulati
 
 @router.post("/reset", response_model=ApiResponse[SimulationStateSchema])
 async def reset_simulation(db: Session = Depends(get_db)) -> ApiResponse[SimulationStateSchema]:
-    """将仿真时钟清零（`t=0.0`），清空临时事件账本并重新从 SQLite 加载原始基准订单与资源快照。
+    """将仿真时钟清零（`t=0.0`），清空临时事件账本并重新从 SQLite 加载当前订单与资源快照。
 
     【调用方】前端「重置仿真」按钮、演示前快速复位现场。
     """
@@ -152,6 +152,19 @@ async def reset_simulation(db: Session = Depends(get_db)) -> ApiResponse[Simulat
         {"type": "state_update", "simulation_time": state.simulation_time, "data": state.model_dump(mode="json")}
     )
     return ApiResponse(code=0, message="success", data=state)
+
+
+@router.post("/factory-reset", response_model=ApiResponse[SimulationStateSchema])
+async def factory_reset_simulation(db: Session = Depends(get_db)) -> ApiResponse[SimulationStateSchema]:
+    """一键恢复出厂基准数据：清空新增订单、历史方案、事件、协同日志与实验结果，重建初始 15 订单产线。
+
+    【调用方】前端顶栏「恢复初始数据」按钮。
+    """
+    state = runtime_bridge.factory_reset(db)
+    await ws_manager.broadcast_json(
+        {"type": "state_update", "simulation_time": state.simulation_time, "data": state.model_dump(mode="json")}
+    )
+    return ApiResponse(code=0, message="已恢复初始基准数据", data=state)
 
 
 @ws_router.websocket("/ws/simulation")
