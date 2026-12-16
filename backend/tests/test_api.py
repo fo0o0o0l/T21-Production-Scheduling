@@ -271,3 +271,21 @@ def test_order_sync_agent_live_status_and_clean_reset(api_client: TestClient) ->
     m2 = next(m for m in reset_state["machines"] if m["machine_id"] == "M002")
     assert m2["status"] == "IDLE"
     assert m2["unavailable_windows"] == []
+
+
+def test_cold_start_step_after_persisted_schedule(api_client: TestClient) -> None:
+    """回归验证：模拟后端重启清空内存 SimPy 后，冷启动恢复已入库方案再点步进 +15 不崩溃。"""
+    run_resp = api_client.post("/api/v1/scheduling/run", json={"algorithm": "GA_CONTRACT_NET", "seed": 42})
+    assert run_resp.status_code == 200
+
+    # 模拟服务端重启：清空内存 SimPy 实例与方案缓存，仅保留数据库里的持久化方案
+    runtime_bridge._sim = None
+    runtime_bridge.latest_schedule = None
+    runtime_bridge.simulation_time = 0.0
+
+    step_resp = api_client.post("/api/v1/simulation/step", json={"delta_minutes": 15.0})
+    assert step_resp.status_code == 200
+    data = step_resp.json()["data"]
+    assert data["simulation_time"] == 15.0
+    assert len(data["tasks"]) == 45
+    assert any(w["status"] == "BUSY" for w in data["workers"])

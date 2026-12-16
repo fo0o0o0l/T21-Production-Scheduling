@@ -82,6 +82,7 @@
         :tasks="displayedTasks"
         :machines="store.simulationState.machines"
         :affected-task-ids="store.lastComparison?.affected_task_ids || []"
+        :current-time="store.simulationState.simulation_time"
         :disturbance-time="store.lastComparison?.event?.event_time ?? null"
         :height="360"
       />

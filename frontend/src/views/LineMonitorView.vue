@@ -1,20 +1,25 @@
-<!-- 1. 产线数字孪生监控页：控制仿真推进、实时监控 8+ 台设备、物料补货与人员状态
+<!-- 1. 产线数字孪生监控页：控制仿真推进与倍速、展示总进度条、实时甘特图、设备矩阵与人员彩色状态
      调用方：src/router/index.js（/monitor）。 -->
 <template>
   <div>
-    <!-- 仿真控制栏：启动、+15 分钟步进、停止与重置 -->
+    <!-- 仿真控制栏：倍速切换 + 启动、+15 分钟步进、停止与重置 -->
     <div class="t21-card" style="margin-bottom: 16px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px">
       <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
         <span style="font-weight: 700">仿真控制台</span>
         <el-tag :type="store.running ? 'success' : 'info'">{{ store.running ? '自动推演中' : '已暂停' }}</el-tag>
         <span style="color: #475569">当前时钟：<b>{{ store.simulationState.simulation_time.toFixed(1) }}</b> 分钟</span>
-        <span v-if="!tasks.length" style="font-size: 12px; color: #64748b">（提示：点击「启动仿真」将自动生成智能排程并推进）</span>
+        <span v-if="!tasks.length" style="font-size: 12px; color: #64748b">（提示：点「启动仿真」或「步进 +15 分钟」将自动排产并推进）</span>
       </div>
-      <div style="display: flex; gap: 8px">
-        <el-button type="primary" @click="store.startSim">启动仿真</el-button>
-        <el-button type="success" plain @click="store.stepSim(15)">步进 +15 分钟</el-button>
-        <el-button type="warning" plain @click="store.stopSim">停止</el-button>
-        <el-button type="danger" plain @click="store.resetSim">重置</el-button>
+      <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap">
+        <el-radio-group :model-value="store.simSpeed" size="small" @change="store.setSimSpeed">
+          <el-radio-button :label="1">1x</el-radio-button>
+          <el-radio-button :label="2">2x</el-radio-button>
+          <el-radio-button :label="5">5x</el-radio-button>
+        </el-radio-group>
+        <el-button type="primary" :loading="store.loading" @click="handleStart">启动仿真</el-button>
+        <el-button type="success" plain :loading="store.loading" @click="handleStep(15)">步进 +15 分钟</el-button>
+        <el-button type="warning" plain @click="handleStop">停止</el-button>
+        <el-button type="danger" plain :loading="store.loading" @click="handleReset">重置</el-button>
       </div>
     </div>
 
@@ -33,8 +38,28 @@
         <div class="t21-kpi-value">{{ orders.length }} / {{ completedOrders }}</div>
       </div>
       <div class="t21-kpi-card">
-        <div class="t21-kpi-label">已排任务总数</div>
-        <div class="t21-kpi-value">{{ tasks.length }}</div>
+        <div class="t21-kpi-label">在岗人员 / 正在操作</div>
+        <div class="t21-kpi-value" style="color: #059669">{{ workers.length }} / {{ busyWorkerCount }}</div>
+      </div>
+    </div>
+
+    <!-- 产线实时推进总进度条（工序完工占比 + 仿真时钟进度） -->
+    <div class="t21-card" style="margin-bottom: 16px">
+      <div class="progress-grid">
+        <div>
+          <div class="progress-label">
+            <span>工序完工进度</span>
+            <span>{{ completedTaskCount }} / {{ tasks.length }} 道（{{ taskProgressPct }}%）</span>
+          </div>
+          <el-progress :percentage="taskProgressPct" :stroke-width="10" status="success" />
+        </div>
+        <div>
+          <div class="progress-label">
+            <span>仿真时钟推进</span>
+            <span>{{ store.simulationState.simulation_time.toFixed(1) }} / {{ plannedHorizon.toFixed(1) }} 分钟</span>
+          </div>
+          <el-progress :percentage="timeProgressPct" :stroke-width="10" />
+        </div>
       </div>
     </div>
 
@@ -56,6 +81,23 @@
       </div>
     </div>
 
+    <!-- 实时产线甘特图（蓝线实时标记当前仿真时钟位置） -->
+    <div class="t21-card" style="margin-bottom: 16px">
+      <div class="t21-section-title">
+        <span>产线实时执行甘特图</span>
+        <span style="font-size: 12px; color: #64748b">蓝色竖线为当前仿真时钟，随推演实时向右扫描</span>
+      </div>
+      <el-empty v-if="!ganttTasks.length" description="暂未生成排程方案，点击上方「启动仿真」或「步进 +15 分钟」即可自动排产并开始推演" />
+      <GanttChart
+        v-else
+        :tasks="ganttTasks"
+        :machines="machines"
+        :current-time="store.simulationState.simulation_time"
+        :disturbance-time="store.lastComparison?.event?.event_time ?? null"
+        :height="260"
+      />
+    </div>
+
     <!-- 物料补货时间窗与人员技能状态双栏表格 -->
     <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px">
       <div class="t21-card">
@@ -73,15 +115,19 @@
       </div>
 
       <div class="t21-card">
-        <h3 class="t21-section-title">产线人员资源与技能矩阵</h3>
-        <el-table :data="store.simulationState.workers" size="small" border>
+        <h3 class="t21-section-title">产线人员资源与实时状态</h3>
+        <el-table :data="workers" size="small" border>
           <el-table-column prop="worker_id" label="人员 ID" width="85" />
           <el-table-column prop="worker_name" label="姓名" width="75" />
-          <el-table-column label="掌握技能" min-width="150">
+          <el-table-column label="掌握技能" min-width="145">
             <template #default="{ row }">{{ (row.skill_types || []).map(formatSkill).join('、') }}</template>
           </el-table-column>
-          <el-table-column label="当前状态" width="95">
-            <template #default="{ row }">{{ formatWorkerStatus(row.status) }}</template>
+          <el-table-column label="当前状态" width="105" align="center">
+            <template #default="{ row }">
+              <el-tag size="small" :type="workerTagType(row.status)" :effect="row.status === 'BUSY' ? 'dark' : 'light'">
+                {{ formatWorkerStatus(row.status) }}
+              </el-tag>
+            </template>
           </el-table-column>
         </el-table>
       </div>
@@ -91,6 +137,8 @@
 
 <script setup>
 import { computed } from 'vue'
+import { ElMessage } from 'element-plus'
+import GanttChart from '@/components/GanttChart.vue'
 import { useSystemStore } from '@/stores/systemStore'
 import {
   formatMachineStatus,
@@ -102,24 +150,103 @@ import {
 
 const store = useSystemStore()
 
-// 从全局 Pinia Store 派生计算设备、订单、任务与各状态统计数；供本页 KPI 与卡片绑定
 const machines = computed(() => store.simulationState.machines || [])
 const orders = computed(() => store.simulationState.orders || [])
 const tasks = computed(() => store.simulationState.tasks || [])
+const workers = computed(() => store.simulationState.workers || [])
+const ganttTasks = computed(() => (tasks.value.length ? tasks.value : store.currentSchedule?.tasks || []))
+
 const busyCount = computed(() => machines.value.filter((m) => m.status === 'BUSY').length)
 const downCount = computed(() => machines.value.filter((m) => m.status === 'DOWN').length)
 const completedOrders = computed(() => orders.value.filter((o) => o.status === 'COMPLETED').length)
+const busyWorkerCount = computed(() => workers.value.filter((w) => w.status === 'BUSY').length)
+const completedTaskCount = computed(() => tasks.value.filter((t) => t.status === 'COMPLETED').length)
 
-/** 将设备状态枚举映射为 Element Plus Tag 颜色类型；供设备卡片徽章绑定调用。 */
+// 工序完成百分比（0~100）
+const taskProgressPct = computed(() => {
+  if (!tasks.value.length) return 0
+  return Math.round((completedTaskCount.value / tasks.value.length) * 100)
+})
+
+// 当前排程预计最大完工时刻（分母）
+const plannedHorizon = computed(() => {
+  const maxEnd = Math.max(0, ...ganttTasks.value.map((t) => Number(t.end_time || 0)))
+  return maxEnd > 0 ? maxEnd : 100
+})
+
+// 仿真时钟相对总工期的推进百分比
+const timeProgressPct = computed(() => {
+  const now = Number(store.simulationState.simulation_time || 0)
+  return Math.min(100, Math.round((now / plannedHorizon.value) * 100))
+})
+
 function statusTagType(status) {
   if (status === 'BUSY') return 'success'
   if (status === 'DOWN') return 'danger'
   if (status === 'MAINTENANCE') return 'warning'
   return 'info'
 }
+
+/** 用颜色鲜明区分产线人员操作状态：正在操作=绿色实心，在岗空闲=蓝色浅底，未当班=橙色提醒。 */
+function workerTagType(status) {
+  if (status === 'BUSY') return 'success'
+  if (status === 'OFF_DUTY') return 'warning'
+  return 'primary'
+}
+
+async function handleStart() {
+  try {
+    await store.startSim()
+    ElMessage.success('仿真已启动并自动推演中')
+  } catch (err) {
+    ElMessage.error(err.message || '启动仿真失败')
+  }
+}
+
+async function handleStep(minutes) {
+  try {
+    const state = await store.stepSim(minutes)
+    ElMessage.success(`已步进至第 ${Number(state.simulation_time).toFixed(1)} 分钟`)
+  } catch (err) {
+    ElMessage.error(err.message || '步进仿真失败')
+  }
+}
+
+async function handleStop() {
+  try {
+    await store.stopSim()
+    ElMessage.info('仿真已暂停')
+  } catch (err) {
+    ElMessage.error(err.message || '停止仿真失败')
+  }
+}
+
+async function handleReset() {
+  try {
+    await store.resetSim()
+    ElMessage.success('仿真时钟与产线现场已重置归零')
+  } catch (err) {
+    ElMessage.error(err.message || '重置仿真失败')
+  }
+}
 </script>
 
 <style scoped>
+.progress-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+}
+
+.progress-label {
+  display: flex;
+  justify-content: space-between;
+  font-size: 13px;
+  font-weight: 600;
+  color: #334155;
+  margin-bottom: 6px;
+}
+
 .machine-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));

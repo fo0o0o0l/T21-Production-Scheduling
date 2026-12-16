@@ -422,7 +422,16 @@ class ProductionSimulation:
         换型等待(setup_time) -> 净加工(processing_time) -> 扣减物料 -> 释放资源。
         状态实时写入 ``_task_runtime``，供 :meth:`get_state` 读取。
         """
-        rt = self._task_runtime[task.task_id]
+        rt = self._task_runtime.setdefault(
+            task.task_id,
+            {
+                "status": TaskStatus.SCHEDULED.value,
+                "machine_id": task.machine_id,
+                "worker_ids": list(task.worker_ids),
+                "actual_start": None,
+                "actual_end": None,
+            },
+        )
         setup = float(task.setup_time or 0.0)
         proc = float(task.processing_time)
         start_val = float(task.start_time or 0.0)

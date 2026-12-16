@@ -7,12 +7,42 @@ import { SimulationWsClient } from '@/api/wsClient'
 let autoStepTimer = null
 let autoStepping = false
 
+// 各倍速档位对应的真实定时器间隔与单步仿真分钟跨度
+const SPEED_CONFIG = {
+  1: { intervalMs: 1500, stepMinutes: 10 },
+  2: { intervalMs: 1200, stepMinutes: 20 },
+  5: { intervalMs: 900, stepMinutes: 40 }
+}
+
 function clearAutoStepTimer() {
   if (autoStepTimer) {
     clearInterval(autoStepTimer)
     autoStepTimer = null
   }
   autoStepping = false
+}
+
+function startAutoStepper(store) {
+  clearAutoStepTimer()
+  const cfg = SPEED_CONFIG[store.simSpeed] || SPEED_CONFIG[1]
+  autoStepTimer = setInterval(async () => {
+    if (!store.running || autoStepping) return
+    autoStepping = true
+    try {
+      const nextState = await t21Api.stepSimulation({ delta_minutes: cfg.stepMinutes })
+      store.simulationState = nextState
+      const tasks = nextState.tasks || []
+      if (tasks.length > 0 && tasks.every((t) => t.status === 'COMPLETED')) {
+        await store.stopSim()
+      }
+    } catch (err) {
+      store.errorMessage = err.message || '自动推演异常已暂停'
+      clearAutoStepTimer()
+      store.running = false
+    } finally {
+      autoStepping = false
+    }
+  }, cfg.intervalMs)
 }
 
 export const useSystemStore = defineStore('system', {
@@ -22,6 +52,7 @@ export const useSystemStore = defineStore('system', {
     errorMessage: '',
     dataMode: 'real_simulation',
     running: false,
+    simSpeed: 1,
     wsStatus: 'disconnected',
     simulationState: {
       simulation_time: 0,
@@ -68,6 +99,14 @@ export const useSystemStore = defineStore('system', {
       this.wsClient.connect()
     },
 
+    /** 切换自动推演倍速（1x/2x/5x）；若当前正在推演，立即按新倍速重建定时器。 */
+    setSimSpeed(speed) {
+      this.simSpeed = SPEED_CONFIG[speed] ? speed : 1
+      if (this.running) {
+        startAutoStepper(this)
+      }
+    },
+
     /** 拉取全量聚合数据刷新全部视图；给 MainLayout 顶栏按钮及各操作完成后同步调用。 */
     async fetchOverview() {
       this.loading = true
@@ -88,63 +127,90 @@ export const useSystemStore = defineStore('system', {
       }
     },
 
-    /** 启动仿真（若未排产先自动生成智能方案）并开启定时自动步进；给 LineMonitorView「启动仿真」按钮调用。 */
+    /** 启动仿真（若未排产先自动生成智能方案）并按当前倍速开启自动步进；给 LineMonitorView「启动仿真」按钮调用。 */
     async startSim() {
-      clearAutoStepTimer()
-      this.simulationState = await t21Api.startSimulation({ seed: 42, step_minutes: 0 })
-      this.running = true
-      if (!this.currentSchedule) {
-        this.currentSchedule = await t21Api.runScheduling({
-          algorithm: 'GA_CONTRACT_NET',
-          seed: 42,
-          apply_to_simulation: true
-        })
-      }
-      await this.fetchOverview()
-
-      autoStepTimer = setInterval(async () => {
-        if (!this.running || autoStepping) return
-        autoStepping = true
-        try {
-          const nextState = await t21Api.stepSimulation({ delta_minutes: 10 })
-          this.simulationState = nextState
-          const tasks = nextState.tasks || []
-          if (tasks.length > 0 && tasks.every((t) => t.status === 'COMPLETED')) {
-            await this.stopSim()
-          }
-        } catch {
-          clearAutoStepTimer()
-          this.running = false
-        } finally {
-          autoStepping = false
+      this.loading = true
+      this.errorMessage = ''
+      try {
+        clearAutoStepTimer()
+        this.simulationState = await t21Api.startSimulation({ seed: 42, step_minutes: 0 })
+        this.running = true
+        if (!this.currentSchedule && !(this.simulationState.tasks || []).length) {
+          this.currentSchedule = await t21Api.runScheduling({
+            algorithm: 'GA_CONTRACT_NET',
+            seed: 42,
+            apply_to_simulation: true
+          })
         }
-      }, 1500)
+        await this.fetchOverview()
+        startAutoStepper(this)
+      } catch (err) {
+        this.errorMessage = err.message || '启动仿真失败'
+        this.running = false
+        clearAutoStepTimer()
+        throw err
+      } finally {
+        this.loading = false
+      }
     },
 
-    /** 推进指定仿真分钟并刷新总览；给 LineMonitorView「步进」按钮调用。 */
+    /** 推进指定仿真分钟（若尚未排产则自动先生成智能排程再推进）；给 LineMonitorView「步进」按钮调用。 */
     async stepSim(deltaMinutes = 15) {
-      this.simulationState = await t21Api.stepSimulation({ delta_minutes: deltaMinutes })
-      await this.fetchOverview()
+      this.loading = true
+      this.errorMessage = ''
+      try {
+        const hasTasks = (this.simulationState.tasks || []).length > 0
+        if (!hasTasks && !this.currentSchedule) {
+          this.currentSchedule = await t21Api.runScheduling({
+            algorithm: 'GA_CONTRACT_NET',
+            seed: 42,
+            apply_to_simulation: true
+          })
+        }
+        this.simulationState = await t21Api.stepSimulation({ delta_minutes: deltaMinutes })
+        await this.fetchOverview()
+        return this.simulationState
+      } catch (err) {
+        this.errorMessage = err.message || '推进仿真失败'
+        throw err
+      } finally {
+        this.loading = false
+      }
     },
 
     /** 停止仿真并清除自动步进定时器；给 LineMonitorView「停止」按钮调用。 */
     async stopSim() {
-      clearAutoStepTimer()
-      this.simulationState = await t21Api.stopSimulation()
-      this.running = false
-      await this.fetchOverview()
+      this.errorMessage = ''
+      try {
+        clearAutoStepTimer()
+        this.simulationState = await t21Api.stopSimulation()
+        this.running = false
+        await this.fetchOverview()
+      } catch (err) {
+        this.errorMessage = err.message || '停止仿真失败'
+        throw err
+      }
     },
 
     /** 重置仿真时钟与当前方案状态；给 LineMonitorView「重置」按钮调用。 */
     async resetSim() {
-      clearAutoStepTimer()
-      this.simulationState = await t21Api.resetSimulation()
-      this.running = false
-      this.currentSchedule = null
-      this.lastComparison = null
-      this.activeParetoPointId = null
-      this.agentMessages = []
-      await this.fetchOverview()
+      this.loading = true
+      this.errorMessage = ''
+      try {
+        clearAutoStepTimer()
+        this.simulationState = await t21Api.resetSimulation()
+        this.running = false
+        this.currentSchedule = null
+        this.lastComparison = null
+        this.activeParetoPointId = null
+        this.agentMessages = []
+        await this.fetchOverview()
+      } catch (err) {
+        this.errorMessage = err.message || '重置仿真失败'
+        throw err
+      } finally {
+        this.loading = false
+      }
     },
 
     /** 运行调度算法、更新甘特图与协同日志；给 SchedulingConsoleView.handleRunSchedule 调用。 */

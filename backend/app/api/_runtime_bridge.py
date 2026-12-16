@@ -244,7 +244,6 @@ class RuntimeBridge:
         if self._sim is None:
             orders = OrderRepository.list_all(db)
             snapshot = ResourceRepository.load_resource_snapshot(db, current_time=self.simulation_time)
-            tasks = ScheduleRepository.list_tasks(db)
             sim = create_simulation(
                 SimulationConfigSchema(
                     seed=42,
@@ -252,11 +251,14 @@ class RuntimeBridge:
                     resources=snapshot,
                 )
             )
-            if tasks and self.latest_schedule is not None:
+            # 冷启动优先恢复数据库最近一套已保存的调度方案，通过 apply_schedule 正式初始化 SimPy 任务运行账本，
+            # 防止仅赋值 _tasks 而漏初始化 _task_runtime 导致推进仿真时抛出 KeyError。
+            if self.latest_schedule is None:
+                recent = ScheduleRepository.list_schedules(db, limit=1)
+                if recent:
+                    self.latest_schedule = recent[0]
+            if self.latest_schedule is not None:
                 apply_schedule(sim, self.latest_schedule)
-            elif tasks:
-                # 仅登记初始未排状态或已入库任务清单供只读快照展示
-                sim._tasks = [t.model_copy(deep=True) for t in tasks]
             self._sim = sim
         else:
             # 将通过 /api/v1/orders 新建的数据库订单增量同步进当前 SimPy 实例，避免前端添单后列表不刷新
