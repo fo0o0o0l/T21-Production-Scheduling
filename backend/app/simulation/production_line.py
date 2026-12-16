@@ -425,8 +425,14 @@ class ProductionSimulation:
         rt = self._task_runtime[task.task_id]
         setup = float(task.setup_time or 0.0)
         proc = float(task.processing_time)
-        # 换型发生在净加工之前，因此进程应在 (start_time - setup) 时刻激活。
-        activation = max(0.0, (task.start_time or 0.0) - setup)
+        start_val = float(task.start_time or 0.0)
+        # 兼容两种时间口径：
+        # 1) D 调度器与甘特图口径（end_time - start_time >= setup + proc）：start_time 已是含换型的总起点；
+        # 2) 纯净加工起点口径（end_time - start_time == proc）：需提前 setup 分钟唤醒换型。
+        if task.end_time is not None and (float(task.end_time) - start_val) >= (setup + proc - 1e-4):
+            activation = max(0.0, start_val)
+        else:
+            activation = max(0.0, start_val - setup)
         yield self.env.timeout(max(0.0, activation - self.env.now))
 
         machine_id = task.machine_id or ""

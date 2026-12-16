@@ -82,6 +82,7 @@ def solve(
     seed: int = 42,
     max_pareto: int = 6,
     mutations: int = 12,
+    material_adjustments: dict[str, list[tuple[float, float]]] | None = None,
 ) -> tuple[list[TaskSchema], ObjectiveValuesSchema, list[ParetoPointSchema]]:
     """执行 GA + 合同网协同寻优，返回最优方案任务、KPI 与 Pareto 前沿。
 
@@ -101,14 +102,25 @@ def solve(
     """
     if algorithm == AlgorithmType.FIFO:
         ordered = sorted(orders, key=lambda o: (o.release_time, o.order_id))
-        tasks = decode_sequence(ordered, resources, prefer_min_setup=False)
+        tasks = decode_sequence(
+            ordered,
+            resources,
+            prefer_min_setup=False,
+            material_adjustments=material_adjustments,
+        )
         return tasks, compute_objectives(tasks, orders, resources), []
     if algorithm == AlgorithmType.HEURISTIC:
         ordered = sorted(
             orders,
             key=lambda o: (o.due_time - o.release_time, -o.priority, o.product_type, o.order_id),
         )
-        tasks = decode_sequence(ordered, resources, prefer_min_setup=True, setup_weight=1.2)
+        tasks = decode_sequence(
+            ordered,
+            resources,
+            prefer_min_setup=True,
+            setup_weight=1.2,
+            material_adjustments=material_adjustments,
+        )
         return tasks, compute_objectives(tasks, orders, resources), []
 
     # GA / NSGA2：构造初始种群（3 启发式种子 + 随机双点交换变异）
@@ -128,7 +140,12 @@ def solve(
     for idx, seq in enumerate(pool):
         sw, lw = weight_sets[idx % len(weight_sets)]
         cand = decode_sequence(
-            seq, resources, prefer_min_setup=True, setup_weight=sw, load_weight=lw
+            seq,
+            resources,
+            prefer_min_setup=True,
+            setup_weight=sw,
+            load_weight=lw,
+            material_adjustments=material_adjustments,
         )
         candidates.append((compute_objectives(cand, orders, resources), cand))
 
