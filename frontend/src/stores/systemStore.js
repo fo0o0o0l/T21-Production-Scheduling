@@ -76,6 +76,7 @@ export const useSystemStore = defineStore('system', {
     agentMessages: [],
     eventHistory: [],
     experimentRecords: [],
+    resetVersion: 0,
     wsClient: null
   }),
 
@@ -192,7 +193,7 @@ export const useSystemStore = defineStore('system', {
       }
     },
 
-    /** 重置仿真时钟与当前方案状态；给 LineMonitorView「重置」按钮调用。 */
+    /** 重置仿真时钟与当前方案状态；给 LineMonitorView「重置仿真」按钮调用。 */
     async resetSim() {
       this.loading = true
       this.errorMessage = ''
@@ -207,6 +208,30 @@ export const useSystemStore = defineStore('system', {
         await this.fetchOverview()
       } catch (err) {
         this.errorMessage = err.message || '重置仿真失败'
+        throw err
+      } finally {
+        this.loading = false
+      }
+    },
+
+    /** 一键恢复初始基准数据并清空历史方案、扰动与实验缓存；给 MainLayout「恢复初始数据」调用。 */
+    async factoryReset() {
+      this.loading = true
+      this.errorMessage = ''
+      try {
+        clearAutoStepTimer()
+        this.simulationState = await t21Api.factoryResetSimulation()
+        this.running = false
+        this.currentSchedule = null
+        this.lastComparison = null
+        this.activeParetoPointId = null
+        this.agentMessages = []
+        this.eventHistory = []
+        this.experimentRecords = []
+        await this.fetchOverview()
+        this.resetVersion += 1
+      } catch (err) {
+        this.errorMessage = err.message || '恢复初始数据失败'
         throw err
       } finally {
         this.loading = false

@@ -43,6 +43,9 @@
           </el-tag>
           <el-tag v-else type="success" effect="plain">真实仿真引擎运行中</el-tag>
           <el-button size="small" @click="store.fetchOverview" :loading="store.loading">刷新状态</el-button>
+          <el-button size="small" type="danger" plain @click="handleFactoryReset" :loading="store.loading">
+            恢复初始数据
+          </el-button>
         </div>
       </header>
 
@@ -56,7 +59,7 @@
           style="margin-bottom: 12px"
           @close="store.errorMessage = ''"
         />
-        <router-view />
+        <router-view :key="store.resetVersion" />
       </div>
     </main>
   </div>
@@ -65,6 +68,7 @@
 <script setup>
 import { computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { useSystemStore } from '@/stores/systemStore'
 
 const route = useRoute()
@@ -94,6 +98,30 @@ const wsLabel = computed(() => {
   if (store.wsStatus === 'connecting') return '连接中'
   return '已断开'
 })
+
+// 确认后清空历史业务数据并恢复为初始 15 订单基准状态
+async function handleFactoryReset() {
+  try {
+    await ElMessageBox.confirm(
+      '将恢复为初始 15 个基准订单与空闲产线，并清空历史排产方案、扰动事件、智能体日志和对比实验记录，确定继续吗？',
+      '恢复初始数据',
+      {
+        type: 'warning',
+        confirmButtonText: '确定恢复',
+        cancelButtonText: '取消'
+      }
+    )
+  } catch {
+    return
+  }
+
+  try {
+    await store.factoryReset()
+    ElMessage.success('已恢复初始基准数据')
+  } catch (err) {
+    ElMessage.error(err.message || '恢复初始数据失败')
+  }
+}
 
 // 页面首次挂载时建立 WS 长连接并拉取一次全量初始数据
 onMounted(() => {
