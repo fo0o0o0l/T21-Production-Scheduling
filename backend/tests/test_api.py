@@ -289,3 +289,39 @@ def test_cold_start_step_after_persisted_schedule(api_client: TestClient) -> Non
     assert data["simulation_time"] == 15.0
     assert len(data["tasks"]) == 45
     assert any(w["status"] == "BUSY" for w in data["workers"])
+
+
+def test_single_port_spa_hosting_and_api_isolation(tmp_path: Path) -> None:
+    """校验单端口静态托管：浏览器访问返回 Vue SPA 页面，接口与 404 契约保持 JSON 隔离。"""
+    assets_dir = tmp_path / "assets"
+    assets_dir.mkdir(parents=True, exist_ok=True)
+    (tmp_path / "index.html").write_text("<!DOCTYPE html><html><body>T21 SPA</body></html>", encoding="utf-8")
+    (assets_dir / "app.js").write_text("console.log('ok')", encoding="utf-8")
+
+    app = create_app(frontend_dist_dir=tmp_path)
+    with TestClient(app) as client:
+        # 1. 默认接口/工具请求 /（无 text/html）仍返回标准 ApiResponse JSON
+        api_root = client.get("/")
+        assert api_root.status_code == 200
+        assert api_root.json()["code"] == 0
+        assert "mounted_routers" in api_root.json()["data"]
+
+        # 2. 浏览器访问 / 或任意 Vue Router 前端子路径（带 Accept: text/html）返回 SPA 页面
+        html_root = client.get("/", headers={"Accept": "text/html,application/xhtml+xml"})
+        assert html_root.status_code == 200
+        assert "T21 SPA" in html_root.text
+
+        spa_subroute = client.get("/scheduling", headers={"Accept": "text/html"})
+        assert spa_subroute.status_code == 200
+        assert "T21 SPA" in spa_subroute.text
+
+        # 3. 静态资源 /assets/* 正常返回
+        asset_resp = client.get("/assets/app.js")
+        assert asset_resp.status_code == 200
+        assert "console.log('ok')" in asset_resp.text
+
+        # 4. 不存在的后端 /api/* 路径即使带 Accept: text/html 也必须返回 JSON 404，绝不能被 SPA 劫持
+        api_missing = client.get("/api/v1/not-exist", headers={"Accept": "text/html"})
+        assert api_missing.status_code == 404
+        assert api_missing.json()["code"] == 4040
+

@@ -19,10 +19,12 @@ from contextlib import asynccontextmanager
 import importlib
 import importlib.util
 import logging
+from pathlib import Path
 from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -32,6 +34,17 @@ from app.database.session import get_db, init_db
 from app.schemas import ApiResponse
 
 logger = logging.getLogger("t21.app")
+
+# =====================================================================
+# 前端单端口静态托管目录与后端保留路径常量
+# 为什么支持由 FastAPI 直接托管 frontend/dist？
+# 当打包或部署到其他电脑时，只需要启动 8000 端口的 FastAPI 服务，
+# 就能同时提供页面浏览（/、/monitor、/assets/*）与后端 API/WebSocket（/api/v1/*、/ws/*），
+# 无需对方电脑安装 Node.js 或再开一个 Vite 端口。
+# =====================================================================
+FRONTEND_DIST_DIR: Path = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+BACKEND_RESERVED_PREFIXES: tuple[str, ...] = ("api/", "ws/")
+BACKEND_RESERVED_EXACT: frozenset[str] = frozenset({"api", "ws", "docs", "redoc", "openapi.json"})
 
 # =====================================================================
 # 允许自动扫描挂载的 API 模块白名单（位于 backend/app/api/<name>.py）
@@ -62,11 +75,30 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     yield
 
 
-def _register_exception_handlers(app: FastAPI) -> None:
-    """为 FastAPI 实例集中注册四类全局异常拦截器。
+def _resolve_dist_static_file(dist_dir: Path, rel_path: str) -> Path | None:
+    """安全解析前端构建目录 `dist_dir` 下的静态文件（如 favicon.ico）。
 
-    【设计目标】无论系统哪个角落抛出错误，前端收到的响应体结构永远保持为
-    `{"code": <非0整数>, "message": "<中文错误提示>", "data": null}`，让前端 `http.js` 能统一弹窗提示。
+    【防路径穿越设计】
+    通过 `.resolve()` 归一化路径，并校验目标文件必须严格位于 `dist_dir` 内部，
+    防止外部请求携带 `../` 越权读取服务器其他目录文件。
+    """
+    root = dist_dir.resolve()
+    candidate = (root / rel_path).resolve()
+    if candidate != root and root in candidate.parents and candidate.is_file():
+        return candidate
+    return None
+
+
+def _register_exception_handlers(app: FastAPI, frontend_dist_dir: Path | None = None) -> None:
+    """为 FastAPI 实例集中注册四类全局异常拦截器，并兼顾单端口 SPA 路由兜底。
+
+    【设计目标】
+    1. 无论业务层抛出何种错误，API 响应结构永远保持为
+       `{"code": <非0整数>, "message": "<中文错误提示>", "data": null}`，让前端 `http.js` 统一弹窗；
+    2. 为什么不在 `create_app()` 里直接注册 `/{full_path:path}` 通配路由？
+       因为测试或插件可能在 `create_app()` 返回后动态挂载新路由，通配路由会拦截它们。
+       在 404 异常处理器里做前端 SPA 兜底（且严格排除 `/api/*`、`/ws/*`、`/docs`），
+       既能让 `/scheduling` 等前端页面支持直接打开与 F5 刷新，又绝不会影响动态路由与 API 404 响应！
     【调用方】本文件 `create_app()`。
     """
 
@@ -77,8 +109,25 @@ def _register_exception_handlers(app: FastAPI) -> None:
         return JSONResponse(status_code=exc.status_code, content=body.model_dump())
 
     @app.exception_handler(StarletteHTTPException)
-    async def handle_http_exception(_request: Request, exc: StarletteHTTPException) -> JSONResponse:
-        """拦截框架自带的 HTTP 异常（例如访问不存在的路径报 404、方法不对报 405），避免吐出 Starlette 默认格式。"""
+    async def handle_http_exception(request: Request, exc: StarletteHTTPException) -> JSONResponse | FileResponse:
+        """拦截框架自带 HTTP 异常；若为浏览器访问的前端路由 404，则回退返回 `dist/index.html`。"""
+        if exc.status_code == 404 and request.method in {"GET", "HEAD"} and frontend_dist_dir is not None:
+            index_file = frontend_dist_dir / "index.html"
+            rel_path = request.url.path.lstrip("/")
+            is_reserved = (
+                rel_path in BACKEND_RESERVED_EXACT
+                or rel_path.startswith(BACKEND_RESERVED_PREFIXES)
+            )
+            if index_file.is_file() and not is_reserved:
+                # 若正好命中 dist 根目录下的独立静态文件（例如图标），优先直接返回文件
+                if rel_path:
+                    static_file = _resolve_dist_static_file(frontend_dist_dir, rel_path)
+                    if static_file is not None:
+                        return FileResponse(static_file)
+                # 仅当请求头明确声明接受 HTML 页面时，才返回 Vue SPA 入口以支持 history 路由刷新
+                if "text/html" in request.headers.get("accept", ""):
+                    return FileResponse(index_file)
+
         body = ApiResponse[None](
             code=exc.status_code * 10,
             message=str(exc.detail),
@@ -146,14 +195,17 @@ def _auto_mount_api_routers(app: FastAPI) -> set[str]:
     return mounted
 
 
-def create_app() -> FastAPI:
-    """FastAPI 应用工厂函数：组装全部中间件、异常拦截器、业务路由与默认健康检查接口。
+def create_app(frontend_dist_dir: Path | None = None) -> FastAPI:
+    """FastAPI 应用工厂函数：组装中间件、异常拦截器、业务路由、健康检查及单端口前端静态托管。
 
+    【为什么支持传入 `frontend_dist_dir` 参数？】
+    默认读取仓库根目录下的 `frontend/dist`，单元测试也可传入 `tmp_path` 临时目录独立验证 SPA 托管逻辑。
     【为什么用工厂函数 `create_app()`？】
     除了底部给 `uvicorn` 暴露全局变量 `app` 之外，单元测试也可以通过调用 `create_app()` 干净地创建多个独立应用实例。
     """
-    # 步骤 1：加载全局配置并实例化 FastAPI 对象
+    # 步骤 1：加载全局配置，确定前端构建产物路径并实例化 FastAPI 对象
     settings = get_settings()
+    dist_dir = frontend_dist_dir if frontend_dist_dir is not None else FRONTEND_DIST_DIR
     app = FastAPI(
         title=settings.APP_NAME,
         description="数字孪生驱动的产线多智能体调度系统后端 API",
@@ -161,7 +213,7 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
 
-    # 步骤 2：注册 CORS 跨域资源共享中间件（允许本地前端开发服务器 Vite/Node 跨域请求与携带凭证）
+    # 步骤 2：注册 CORS 跨域资源共享中间件（允许本地 Vite 与局域网私有 IP 跨端联调）
     app.add_middleware(
         CORSMiddleware,
         allow_origins=[
@@ -170,20 +222,39 @@ def create_app() -> FastAPI:
             "http://localhost:3000",
             "http://127.0.0.1:3000",
         ],
-        allow_origin_regex=r"https?://(localhost|127\.0\.0\.1)(:\d+)?",
+        allow_origin_regex=(
+            r"https?://("
+            r"localhost|127\.0\.0\.1|"
+            r"10\.\d+\.\d+\.\d+|"
+            r"192\.168\.\d+\.\d+|"
+            r"172\.(1[6-9]|2\d|3[01])\.\d+\.\d+"
+            r")(:\d+)?"
+        ),
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
     )
 
-    # 步骤 3：挂载全局异常拦截器与白名单路由
-    _register_exception_handlers(app)
+    # 步骤 3：挂载全局异常拦截器（含 SPA 404 回退）与白名单业务路由
+    _register_exception_handlers(app, frontend_dist_dir=dist_dir)
     mounted = _auto_mount_api_routers(app)
 
-    # 步骤 4：注册根路径自检端点，方便快速查看服务名称与已成功挂载了哪些组员的路由模块
-    @app.get("/", response_model=ApiResponse[dict], tags=["root"])
-    def root() -> ApiResponse[dict]:
-        """后端根路径服务状态与已挂载路由自检接口。"""
+    # 步骤 4：若已生成前端打包目录，则挂载 /assets 静态资源（JS/CSS/字体等）
+    assets_dir = dist_dir / "assets"
+    if assets_dir.is_dir():
+        app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="frontend-assets")
+
+    # 步骤 5：注册根路径端点（根据 Accept 请求头自动区分浏览器页面与 API 自检调用）
+    # 为什么做内容协商？
+    # - 浏览器直接打开 http://127.0.0.1:8000 时，请求头携带 Accept: text/html，直接返回 Vue 前端页面；
+    # - 自动化测试或接口工具（Accept: */* 或 application/json）访问 / 时，仍返回原有 ApiResponse JSON，
+    #   保证已有路由自检契约与单元测试 100% 兼容。
+    @app.get("/", response_model=None, tags=["root"])
+    def root(request: Request) -> ApiResponse[dict] | FileResponse:
+        """根路径入口：浏览器返回前端页面，API 调用返回服务状态与已挂载路由清单。"""
+        index_file = dist_dir / "index.html"
+        if index_file.is_file() and "text/html" in request.headers.get("accept", ""):
+            return FileResponse(index_file)
         return ApiResponse(
             code=0,
             message="success",

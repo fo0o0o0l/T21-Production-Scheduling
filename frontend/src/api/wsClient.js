@@ -1,9 +1,18 @@
+// 根据当前页面协议与主机自动拼接同源 WS 地址，支持单端口与局域网访问
+function resolveDefaultWsUrl() {
+  if (typeof window !== 'undefined' && window.location?.host) {
+    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+    return `${protocol}//${window.location.host}/ws/simulation`
+  }
+  return 'ws://127.0.0.1:8000/ws/simulation'
+}
+
 // WebSocket 实时推送客户端类：维护与后端 /ws/simulation 的长连接、心跳保活与断线自动重连
 // 调用方：src/stores/systemStore.js（initWebSocket 实例化）。
 export class SimulationWsClient {
   /** 初始化 WS 地址及消息/连接状态回调。 */
   constructor(onMessage, onStatusChange) {
-    this.url = import.meta.env.VITE_WS_URL || 'ws://127.0.0.1:8000/ws/simulation'
+    this.url = import.meta.env.VITE_WS_URL || resolveDefaultWsUrl()
     this.onMessage = onMessage
     this.onStatusChange = onStatusChange
     this.ws = null
