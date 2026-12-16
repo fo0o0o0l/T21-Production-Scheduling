@@ -12,7 +12,7 @@ const routes = [
   { path: '/', redirect: '/monitor' },
   { path: '/monitor', name: 'monitor', component: LineMonitorView, meta: { title: '产线数字孪生监控' } },
   { path: '/orders', name: 'orders', component: OrdersResourcesView, meta: { title: '订单与资源管理' } },
-  { path: '/agents', name: 'agents', component: AgentCenterView, meta: { title: '多 Agent 协商中心' } },
+  { path: '/agents', name: 'agents', component: AgentCenterView, meta: { title: '多智能体协同中心' } },
   { path: '/scheduling', name: 'scheduling', component: SchedulingConsoleView, meta: { title: '智能调度与实时重调度' } },
   { path: '/experiments', name: 'experiments', component: ExperimentsView, meta: { title: '实验对比分析' } }
 ]

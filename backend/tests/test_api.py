@@ -236,3 +236,38 @@ def test_member_c_routes_and_all_routers_mounted(api_client: TestClient) -> None
     messages = msg_resp.json()["data"]
     msg_types = {m["message_type"] for m in messages}
     assert {"CFP", "PROPOSE", "ACCEPT", "INFORM"}.issubset(msg_types)
+
+
+def test_order_sync_agent_live_status_and_clean_reset(api_client: TestClient) -> None:
+    """回归验证：新建订单同步仿真、Agent 展示真实时钟与订单规模、重置彻底清理故障窗。"""
+    # 1. 新建订单后，simulation/state 应立即同步可见
+    create_resp = api_client.post(
+        "/api/v1/orders",
+        json={"product_type": "A", "quantity": 8, "priority": 2, "release_time": 0.0, "due_time": 180.0},
+    )
+    assert create_resp.status_code == 200
+    state_after_create = api_client.get("/api/v1/simulation/state").json()["data"]
+    assert len(state_after_create["orders"]) == 16
+
+    # 2. 推进仿真并验证 AGENT_SCHEDULER 真实反映订单数与活跃时钟
+    api_client.post("/api/v1/scheduling/run", json={"algorithm": "GA_CONTRACT_NET", "seed": 42})
+    api_client.post("/api/v1/simulation/step", json={"delta_minutes": 25.0})
+    overview = api_client.get("/api/v1/simulation/overview").json()["data"]
+    sched_agent = next(a for a in overview["agent_statuses"] if a["agent_id"] == "AGENT_SCHEDULER")
+    assert sched_agent["last_active_time"] == 25.0
+    assert "16 个订单" in sched_agent["summary"]
+
+    # 3. 注入设备故障后再重置，确认设备不可用窗口与状态均被彻底复位
+    api_client.post(
+        "/api/v1/events/inject",
+        json={
+            "event_type": "MACHINE_FAILURE",
+            "event_time": 35.0,
+            "payload": {"machine_id": "M002", "down_start": 35.0, "down_end": 85.0, "reason": "fault"},
+        },
+    )
+    reset_state = api_client.post("/api/v1/simulation/reset").json()["data"]
+    assert reset_state["simulation_time"] == 0.0
+    m2 = next(m for m in reset_state["machines"] if m["machine_id"] == "M002")
+    assert m2["status"] == "IDLE"
+    assert m2["unavailable_windows"] == []

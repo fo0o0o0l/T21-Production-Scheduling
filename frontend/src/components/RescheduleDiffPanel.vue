@@ -21,7 +21,7 @@
           {{ comparison.before_metrics.on_time_delivery_rate }}% → {{ comparison.after_metrics.on_time_delivery_rate }}%
         </div>
         <div :class="diffClass(comparison.delta_metrics.on_time_diff, true)">
-          变化：{{ formatSigned(comparison.delta_metrics.on_time_diff) }} pp
+          变化：{{ formatSigned(comparison.delta_metrics.on_time_diff) }} 个百分点
         </div>
       </div>
 
@@ -31,7 +31,7 @@
           {{ comparison.before_metrics.machine_utilization }}% → {{ comparison.after_metrics.machine_utilization }}%
         </div>
         <div :class="diffClass(comparison.delta_metrics.utilization_diff, true)">
-          变化：{{ formatSigned(comparison.delta_metrics.utilization_diff) }} pp
+          变化：{{ formatSigned(comparison.delta_metrics.utilization_diff) }} 个百分点
         </div>
       </div>
 
@@ -46,7 +46,7 @@
       </div>
 
       <div class="t21-kpi-card">
-        <div class="t21-kpi-label">最大完工时间 Makespan（前 → 后）</div>
+        <div class="t21-kpi-label">总完工时长（前 → 后）</div>
         <div class="t21-kpi-value">
           {{ comparison.before_metrics.makespan }} → {{ comparison.after_metrics.makespan }} 分
         </div>
@@ -60,19 +60,26 @@
     <el-table :data="affectedTasks" size="small" border max-height="220">
       <el-table-column prop="task_id" label="变动任务 ID" width="110" />
       <el-table-column prop="order_id" label="订单" width="90" />
-      <el-table-column prop="product_type" label="产品" width="75" />
-      <el-table-column prop="process_id" label="工序" width="85" />
+      <el-table-column label="产品" width="85">
+        <template #default="{ row }">产品 {{ row.product_type }}</template>
+      </el-table-column>
+      <el-table-column label="工序" width="115">
+        <template #default="{ row }">{{ formatProcess(row.process_id) }}</template>
+      </el-table-column>
       <el-table-column prop="machine_id" label="新分配设备" width="110" />
       <el-table-column label="新时间窗（分钟）" min-width="160">
         <template #default="{ row }">{{ row.start_time }} ~ {{ row.end_time }}</template>
       </el-table-column>
-      <el-table-column prop="status" label="状态" width="120" />
+      <el-table-column label="状态" width="110">
+        <template #default="{ row }">{{ formatTaskStatus(row.status) }}</template>
+      </el-table-column>
     </el-table>
   </div>
 </template>
 
 <script setup>
 import { computed } from 'vue'
+import { formatProcess, formatTaskStatus } from '@/utils/labels'
 
 const props = defineProps({
   comparison: { type: Object, default: null }

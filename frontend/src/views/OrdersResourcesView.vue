@@ -8,39 +8,51 @@
         <span>生产订单列表（{{ filteredOrders.length }} 条）</span>
         <div style="display: flex; gap: 8px">
           <el-select v-model="statusFilter" placeholder="全部状态" clearable size="small" style="width: 140px">
-            <el-option label="PENDING" value="PENDING" />
-            <el-option label="SCHEDULED" value="SCHEDULED" />
-            <el-option label="PROCESSING" value="PROCESSING" />
-            <el-option label="COMPLETED" value="COMPLETED" />
+            <el-option label="待排产" value="PENDING" />
+            <el-option label="已排产" value="SCHEDULED" />
+            <el-option label="生产中" value="PROCESSING" />
+            <el-option label="已完成" value="COMPLETED" />
           </el-select>
           <el-button type="primary" size="small" @click="dialogVisible = true">新增订单</el-button>
         </div>
       </div>
 
       <el-table :data="filteredOrders" size="small" border stripe max-height="320">
-        <el-table-column prop="order_id" label="订单 ID" width="95" />
-        <el-table-column prop="product_type" label="产品" width="75" />
-        <el-table-column prop="quantity" label="批量" width="80" />
-        <el-table-column prop="priority" label="优先级" width="85" />
-        <el-table-column prop="release_time" label="释放时间(分)" width="115" />
-        <el-table-column prop="due_time" label="交期(分)" width="105" />
-        <el-table-column prop="status" label="状态" width="120" />
+        <el-table-column prop="order_id" label="订单编号" width="95" />
+        <el-table-column prop="product_type" label="产品" width="75">
+          <template #default="{ row }">产品 {{ row.product_type }}</template>
+        </el-table-column>
+        <el-table-column prop="quantity" label="批量(件)" width="85" />
+        <el-table-column label="优先级" width="95">
+          <template #default="{ row }">{{ priorityLabel(row.priority) }}</template>
+        </el-table-column>
+        <el-table-column prop="release_time" label="到达时间(分)" width="115" />
+        <el-table-column prop="due_time" label="要求交期(分)" width="115" />
+        <el-table-column label="状态" width="110">
+          <template #default="{ row }">
+            <el-tag size="small" :type="orderTagType(row.status)">{{ formatOrderStatus(row.status) }}</el-tag>
+          </template>
+        </el-table-column>
       </el-table>
     </div>
 
     <!-- 产品工艺路线 BOM 与序列相关换型矩阵展示 -->
     <div style="display: grid; grid-template-columns: 1.2fr 1fr; gap: 16px">
       <div class="t21-card">
-        <h3 class="t21-section-title">产品工艺路线与技能/BOM 约束</h3>
+        <h3 class="t21-section-title">产品工艺路线与技能/物料定额约束</h3>
         <el-table :data="store.resources.process_routes" size="small" border max-height="280">
-          <el-table-column prop="product_type" label="产品" width="65" />
-          <el-table-column prop="sequence_no" label="顺序" width="65" />
-          <el-table-column prop="process_id" label="工序" width="75" />
-          <el-table-column prop="process_name" label="名称" min-width="100" />
-          <el-table-column prop="required_skill" label="技能" width="125" />
+          <el-table-column label="产品" width="75">
+            <template #default="{ row }">产品 {{ row.product_type }}</template>
+          </el-table-column>
+          <el-table-column prop="sequence_no" label="顺序" width="60" />
+          <el-table-column prop="process_id" label="工序" width="70" />
+          <el-table-column prop="process_name" label="工序名称" min-width="95" />
+          <el-table-column label="所需技能" width="105">
+            <template #default="{ row }">{{ formatSkill(row.required_skill) }}</template>
+          </el-table-column>
           <el-table-column label="单件物料需求" min-width="120">
             <template #default="{ row }">
-              {{ (row.material_requirements || []).map((r) => `${r.material_id}*${r.quantity_per_unit}`).join(', ') }}
+              {{ (row.material_requirements || []).map((r) => `${r.material_id} × ${r.quantity_per_unit}`).join('、') }}
             </template>
           </el-table-column>
         </el-table>
@@ -90,10 +102,11 @@
 </template>
 
 <script setup>
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { t21Api } from '@/api/t21Api'
 import { useSystemStore } from '@/stores/systemStore'
+import { formatOrderStatus, formatSkill } from '@/utils/labels'
 
 const store = useSystemStore()
 const statusFilter = ref('')
@@ -106,6 +119,14 @@ const form = reactive({
   due_time: 200
 })
 
+// 保持要求交期不早于到达时间，避免提交时报 422 校验错误
+watch(
+  () => form.release_time,
+  (val) => {
+    if (form.due_time < val + 20) form.due_time = val + 60
+  }
+)
+
 // 按下拉框选中的订单状态实时过滤订单表格；供 el-table 绑定
 const filteredOrders = computed(() => {
   const list = store.simulationState.orders || []
@@ -113,19 +134,32 @@ const filteredOrders = computed(() => {
   return list.filter((o) => o.status === statusFilter.value)
 })
 
-/** 提交新建订单请求；若成员 C 的 /orders 路由尚未合入 dev（返回 404），友好引导改用「插单扰动」体验。 */
+function priorityLabel(p) {
+  if (p === 3) return '3 - 加急'
+  if (p === 2) return '2 - 重要'
+  return '1 - 普通'
+}
+
+function orderTagType(s) {
+  if (s === 'COMPLETED') return 'success'
+  if (s === 'PROCESSING') return 'warning'
+  if (s === 'SCHEDULED') return 'primary'
+  return 'info'
+}
+
+/** 提交新建订单请求至 /api/v1/orders 并刷新全局总览。 */
 async function submitOrder() {
+  if (form.due_time < form.release_time) {
+    ElMessage.warning('要求交期不能早于到达时间')
+    return
+  }
   try {
     await t21Api.createOrder({ ...form })
-    ElMessage.success('订单已创建')
+    ElMessage.success('订单已创建并同步至产线')
     dialogVisible.value = false
     await store.fetchOverview()
   } catch (err) {
-    if (err.status === 404) {
-      ElMessage.warning('成员 C 的 POST /api/v1/orders 路由尚未合入 dev；你可在「智能调度」页直接用「插单扰动」体验动态加单')
-    } else {
-      ElMessage.error(err.message)
-    }
+    ElMessage.error(err.message)
   }
 }
 </script>

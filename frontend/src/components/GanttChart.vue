@@ -9,6 +9,7 @@
 <script setup>
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import * as echarts from 'echarts'
+import { formatProcess, formatReason } from '@/utils/labels'
 
 const props = defineProps({
   tasks: { type: Array, default: () => [] },
@@ -84,12 +85,12 @@ function renderChart() {
       formatter: (params) => {
         if (params.seriesName === '故障停机窗') {
           const [, s, e, mId, reason] = params.value
-          return `<b>${mId} 不可用窗口</b><br/>时段：${s.toFixed(1)} ~ ${e.toFixed(1)} 分钟<br/>原因：${reason}`
+          return `<b>${mId} 不可用窗口</b><br/>时段：${s.toFixed(1)} ~ ${e.toFixed(1)} 分钟<br/>原因：${formatReason(reason)}`
         }
         const [, s, e, setup, tid, oid, ptype, proc, workers, isAffected] = params.value
         return [
           `<b>${tid}（订单 ${oid} / 产品 ${ptype}）</b>${isAffected ? ' <span style="color:#fbbf24">[受扰动重排]</span>' : ''}`,
-          `工序：${proc} | 人员：${workers || '-'}`,
+          `工序：${formatProcess(proc)} (${proc}) | 人员：${workers || '-'}`,
           `起止：${s.toFixed(1)} ~ ${e.toFixed(1)} 分钟（总耗时 ${(e - s).toFixed(1)} 分钟）`,
           `换型耗时：${setup.toFixed(1)} 分钟`
         ].join('<br/>')

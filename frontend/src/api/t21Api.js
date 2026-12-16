@@ -39,9 +39,9 @@ export const t21Api = {
   /** 查询持久化实验汇总明细；给 systemStore.fetchExperiments 调用。 */
   getExperimentResults: (params) => http.get('/experiments/results', { params }),
 
-  /** 成员 C 订单与 Agent 路由（未合入 dev 前返回 404，由页面友好降级提示）；给 OrdersResourcesView 调用。 */
+  /** 成员 C 订单与智能体路由；给 OrdersResourcesView 与状态联调调用。 */
   createOrder: (payload) => http.post('/orders', payload),
   listOrders: () => http.get('/orders'),
-  listAgents: () => http.get('/agents'),
+  listAgents: () => http.get('/agents/context'),
   listAgentMessages: (params) => http.get('/agents/messages', { params })
 }

@@ -47,11 +47,11 @@ function renderChart() {
         formatter: (p) => {
           const [onTime, util, changeovers, makespan] = p.data.value
           return [
-            `<b>Pareto 解 ${p.data.pointId}</b>（点击切换预览）`,
+            `<b>帕累托候选方案 ${p.data.pointId}</b>（点击切换预览）`,
             `按期交付率：${onTime}%`,
             `设备利用率：${util}%`,
             `换型次数：${changeovers} 次`,
-            `最大完工时间：${makespan} 分钟`
+            `总完工时长：${makespan} 分钟`
           ].join('<br/>')
         }
       },

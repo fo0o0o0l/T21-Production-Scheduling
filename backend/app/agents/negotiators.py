@@ -70,13 +70,19 @@ class OrderAgent:
         """计算订单紧迫度（交期余量越小越紧迫，值越小越应优先排产）。"""
         return self.due_time - now
 
-    def to_status(self, status: str = "ACTIVE", summary: str = "") -> AgentStatusSchema:
-        """导出供前端卡片展示的 Agent 状态摘要。"""
+    def to_status(
+        self,
+        status: str = "ACTIVE",
+        summary: str = "",
+        last_active_time: float = 0.0,
+    ) -> AgentStatusSchema:
+        """导出供前端卡片展示的 Agent 状态摘要（含真实活跃时钟）。"""
         return AgentStatusSchema(
             agent_id=self.agent_id,
             role=AgentRole.ORDER,
             entity_id=self.order_id,
             status=status,
+            last_active_time=last_active_time,
             summary=summary or f"产品 {self.product_type} x{self.quantity} 交期 {self.due_time}",
         )
 
@@ -169,13 +175,19 @@ class DeviceAgent:
             reason="; ".join(reasons) if reasons else "工艺/故障/人员校验通过",
         )
 
-    def to_status(self, status: str = "IDLE", summary: str = "") -> AgentStatusSchema:
-        """导出供前端展示的设备 Agent 状态摘要。"""
+    def to_status(
+        self,
+        status: str = "IDLE",
+        summary: str = "",
+        last_active_time: float = 0.0,
+    ) -> AgentStatusSchema:
+        """导出供前端展示的设备 Agent 状态摘要（含真实活跃时钟与支持工序）。"""
         return AgentStatusSchema(
             agent_id=self.agent_id,
             role=AgentRole.DEVICE,
             entity_id=self.machine_id,
             status=status,
+            last_active_time=last_active_time,
             summary=summary or f"{self.machine.machine_type} 支持 {','.join(self.machine.process_ids)}",
         )
 
@@ -233,12 +245,17 @@ class MaterialAgent:
             shortage_details=shortages,
         )
 
-    def to_status(self, summary: str = "") -> AgentStatusSchema:
-        """导出供前端展示的物料 Agent 状态摘要。"""
+    def to_status(
+        self,
+        summary: str = "",
+        last_active_time: float = 0.0,
+    ) -> AgentStatusSchema:
+        """导出供前端展示的物料 Agent 状态摘要（含真实活跃时钟）。"""
         return AgentStatusSchema(
             agent_id=self.agent_id,
             role=AgentRole.MATERIAL,
             status="ACTIVE",
+            last_active_time=last_active_time,
             summary=summary or f"监控 {len(self.materials)} 类物料齐套",
         )
 
@@ -251,12 +268,18 @@ class SchedulerAgent:
     bus: MessageBus = field(default_factory=MessageBus)
     optimizer_fn: Callable | None = None
 
-    def to_status(self, order_count: int = 0, summary: str = "") -> AgentStatusSchema:
-        """导出供前端展示的调度 Agent 状态摘要。"""
+    def to_status(
+        self,
+        order_count: int = 0,
+        summary: str = "",
+        last_active_time: float = 0.0,
+    ) -> AgentStatusSchema:
+        """导出供前端展示的调度 Agent 状态摘要（含真实订单规模与活跃时钟）。"""
         return AgentStatusSchema(
             agent_id=self.agent_id,
             role=AgentRole.SCHEDULER,
             status="ACTIVE",
+            last_active_time=last_active_time,
             summary=summary or f"已协同调度 {order_count} 个订单",
         )
 
@@ -306,14 +329,38 @@ def build_agents_from_state(
 
 
 def build_agent_context_from_state(state: SimulationStateSchema) -> AgentContextSchema:
-    """把孪生状态转换为 Agent 上下文（含四类 Agent 状态清单与消息计数占位）。"""
+    """把孪生状态转换为 Agent 上下文（注入真实订单数、设备运行状态与当前仿真时钟）。"""
     grouped = build_agents_from_state(state)
+    order_status_map = {o.order_id: o.status.value for o in state.orders}
+    now = state.simulation_time
     agents: list[AgentStatusSchema] = []
-    for role_agents in grouped.values():
-        for agent in role_agents:
-            agents.append(agent.to_status())
+
+    for oa in grouped[AgentRole.ORDER.value]:
+        agents.append(
+            oa.to_status(
+                status=order_status_map.get(oa.order_id, "PENDING"),
+                last_active_time=now,
+            )
+        )
+    for da in grouped[AgentRole.DEVICE.value]:
+        agents.append(
+            da.to_status(
+                status=da.machine.status.value,
+                last_active_time=now,
+            )
+        )
+    for ma in grouped[AgentRole.MATERIAL.value]:
+        agents.append(ma.to_status(last_active_time=now))
+    for sa in grouped[AgentRole.SCHEDULER.value]:
+        agents.append(
+            sa.to_status(
+                order_count=len(state.orders),
+                last_active_time=now,
+            )
+        )
+
     return AgentContextSchema(
-        simulation_time=state.simulation_time,
+        simulation_time=now,
         agents=agents,
         message_count=0,
     )
