@@ -71,7 +71,7 @@ def test_simulation_lifecycle_and_overview(api_client: TestClient) -> None:
     overview_resp = api_client.get("/api/v1/simulation/overview")
     assert overview_resp.status_code == 200
     overview = overview_resp.json()["data"]
-    assert overview["data_mode"] == "adapter_preview"
+    assert overview["data_mode"] == "real_simulation"
     assert len(overview["agent_statuses"]) >= 10
 
     start_resp = api_client.post("/api/v1/simulation/start", json={"seed": 42, "step_minutes": 10.0})
@@ -198,3 +198,41 @@ def test_websocket_simulation_stream(api_client: TestClient) -> None:
         ws.send_text("ping")
         pong = ws.receive_json()
         assert pong["type"] == "pong"
+
+
+def test_member_c_routes_and_all_routers_mounted(api_client: TestClient) -> None:
+    """端到端校验 7 组已挂载路由及成员 C 订单/设备/多智能体协同接口。"""
+    root_resp = api_client.get("/")
+    assert root_resp.status_code == 200
+    mounted = set(root_resp.json()["data"]["mounted_routers"])
+    assert {"agents", "events", "experiments", "machines", "orders", "scheduling", "simulation"}.issubset(mounted)
+
+    orders_resp = api_client.get("/api/v1/orders")
+    assert orders_resp.status_code == 200
+    orders = orders_resp.json()["data"]
+    assert len(orders) == 15
+
+    detail_resp = api_client.get(f"/api/v1/orders/{orders[0]['order_id']}")
+    assert detail_resp.status_code == 200
+    assert detail_resp.json()["data"]["order_id"] == orders[0]["order_id"]
+
+    machines_resp = api_client.get("/api/v1/machines")
+    assert machines_resp.status_code == 200
+    assert len(machines_resp.json()["data"]) == 8
+
+    snap_resp = api_client.get("/api/v1/machines/snapshot")
+    assert snap_resp.status_code == 200
+    assert len(snap_resp.json()["data"]["process_routes"]) == 12
+
+    ctx_resp = api_client.get("/api/v1/agents/context")
+    assert ctx_resp.status_code == 200
+    assert len(ctx_resp.json()["data"]["agents"]) >= 10
+
+    run_resp = api_client.post("/api/v1/scheduling/run", json={"algorithm": "GA_CONTRACT_NET", "seed": 42})
+    assert run_resp.status_code == 200
+
+    msg_resp = api_client.get("/api/v1/agents/messages")
+    assert msg_resp.status_code == 200
+    messages = msg_resp.json()["data"]
+    msg_types = {m["message_type"] for m in messages}
+    assert {"CFP", "PROPOSE", "ACCEPT", "INFORM"}.issubset(msg_types)

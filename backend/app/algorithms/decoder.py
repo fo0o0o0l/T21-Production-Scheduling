@@ -134,6 +134,7 @@ def decode_sequence(
     prefer_min_setup: bool = True,
     setup_weight: float = 1.0,
     load_weight: float = 0.25,
+    material_adjustments: dict[str, list[tuple[float, float]]] | None = None,
 ) -> list[TaskSchema]:
     """核心排程解码器：把订单优先级序列展开为满足全部硬约束的任务表。
 
@@ -149,6 +150,7 @@ def decode_sequence(
     :param prefer_min_setup: 是否启用智能合批与换型优化。
     :param setup_weight: 换型代价在选机评分中的权重。
     :param load_weight: 设备负载均衡在选机评分中的权重。
+    :param material_adjustments: 可选物料事件时刻调整账本 ``{material_id: [(t, delta)]}``，用于多轮物料短缺重排。
     :return: 全部工序任务列表（按排程顺序）。
     """
     setup_map = {(r.from_product, r.to_product): r.setup_time for r in resources.changeover_rules}
@@ -163,12 +165,14 @@ def decode_sequence(
     machine_history: dict[str, list[tuple[float, str]]] = defaultdict(list)
     worker_busy: dict[str, list[tuple[float, float]]] = defaultdict(list)
 
-    # 物料动态账本：t=0 期初 + 在途补货（正负事件用于全程齐套推演）
+    # 物料动态账本：t=0 期初 + 在途补货 + 事件时刻短缺调整（正负事件用于全程齐套推演）
     base_stocks = {m.material_id: m.stock_quantity for m in resources.materials}
     mat_events: dict[str, list[tuple[float, float]]] = defaultdict(list)
     for m in resources.materials:
         for arr in m.replenishments:
             mat_events[m.material_id].append((arr.arrival_time, arr.quantity))
+        for adj_t, adj_d in (material_adjustments or {}).get(m.material_id, []):
+            mat_events[m.material_id].append((adj_t, adj_d))
 
     order_map = {o.order_id: o for o in ordered_orders}
     scheduled: list[TaskSchema] = []
@@ -325,11 +329,15 @@ def _place_single_task(
         m_load = sum(e - s for s, e in machine_busy[m.machine_id])
 
         for w in ranked_workers[: max(need_workers, 2)]:
-            machine_start = find_free_slot(mat_ready, total, machine_busy[m.machine_id], m.unavailable_windows)
-            worker_start = find_free_slot(machine_start, total, worker_busy[w.worker_id])
-            start = round(max(machine_start, worker_start, mat_ready), 3)
-            # 若人工时更晚，机台需再顺延到工人可用之后重新插空，避免机台被"虚拟占用"。
-            start = find_free_slot(start, total, machine_busy[m.machine_id], m.unavailable_windows)
+            # 双向迭代收敛：确保机台空闲窗（避开故障）与工人空闲窗在同一连续起点完全对齐
+            t_cand = mat_ready
+            while True:
+                machine_start = find_free_slot(t_cand, total, machine_busy[m.machine_id], m.unavailable_windows)
+                worker_start = find_free_slot(machine_start, total, worker_busy[w.worker_id])
+                if abs(worker_start - machine_start) < _EPS:
+                    start = machine_start
+                    break
+                t_cand = max(machine_start, worker_start)
             end = round(start + total, 4)
             picked = [w.worker_id]
             # 多工人工序：补足其余持证工人，均从当前 worker_busy 账本插空。

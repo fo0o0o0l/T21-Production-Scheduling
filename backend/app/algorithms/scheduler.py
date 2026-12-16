@@ -67,9 +67,18 @@ def _build_result(
     schedule_id: str,
     pareto: list | None = None,
     material_adjustments: dict[str, list[tuple[float, float]]] | None = None,
+    locked_completed_ids: set[str] | None = None,
+    previous_tasks_map: dict[str, TaskSchema] | None = None,
 ) -> ScheduleResultSchema:
     """统一组装返回信封：强制全约束校验 + KPI 计算 + 方案 ID。"""
-    violations = validate_constraints(tasks, orders, resources, material_adjustments=material_adjustments)
+    violations = validate_constraints(
+        tasks,
+        orders,
+        resources,
+        locked_completed_ids=locked_completed_ids,
+        previous_tasks_map=previous_tasks_map,
+        material_adjustments=material_adjustments,
+    )
     obj = compute_objectives(tasks, orders, resources)
     return ScheduleResultSchema(
         schedule_id=schedule_id,
@@ -94,10 +103,13 @@ def run_fifo(
 ) -> ScheduleResultSchema:
     """生成规则式 FIFO 基准调度方案（按到达时刻+订单号机械排队，执行 C01~C10 断言）。"""
     t0 = time.perf_counter()
+    mat_adj = (config or {}).get("material_adjustments")
     ordered = sorted(orders, key=lambda o: (o.release_time, o.order_id))
-    tasks = decode_sequence(ordered, resources, prefer_min_setup=False)
-    return _build_result(tasks, list(orders), resources, AlgorithmType.FIFO,
-                         time.perf_counter() - t0, "SCH_FIFO")
+    tasks = decode_sequence(ordered, resources, prefer_min_setup=False, material_adjustments=mat_adj)
+    return _build_result(
+        tasks, list(orders), resources, AlgorithmType.FIFO,
+        time.perf_counter() - t0, "SCH_FIFO", material_adjustments=mat_adj,
+    )
 
 
 # ------------------------------------------------------------------
@@ -110,13 +122,18 @@ def run_heuristic(
 ) -> ScheduleResultSchema:
     """生成考虑交期紧迫度与换型成本的启发式方案（EDD + 最小换型合批）。"""
     t0 = time.perf_counter()
+    mat_adj = (config or {}).get("material_adjustments")
     ordered = sorted(
         orders,
         key=lambda o: (o.due_time - o.release_time, -o.priority, o.product_type, o.order_id),
     )
-    tasks = decode_sequence(ordered, resources, prefer_min_setup=True, setup_weight=1.2)
-    return _build_result(tasks, list(orders), resources, AlgorithmType.HEURISTIC,
-                         time.perf_counter() - t0, "SCH_HEUR")
+    tasks = decode_sequence(
+        ordered, resources, prefer_min_setup=True, setup_weight=1.2, material_adjustments=mat_adj
+    )
+    return _build_result(
+        tasks, list(orders), resources, AlgorithmType.HEURISTIC,
+        time.perf_counter() - t0, "SCH_HEUR", material_adjustments=mat_adj,
+    )
 
 
 # ------------------------------------------------------------------
@@ -136,15 +153,20 @@ def optimize(
     :param orders: 订单集合。
     :param resources: 资源快照。
     :param candidate_bids: 合同网候选投标（可选）。
-    :param config: 可选配置（algorithm / seed / weights 等）。
+    :param config: 可选配置（algorithm / seed / weights / material_adjustments 等）。
     :return: 最优调度方案（含 pareto_front）。
     """
     t0 = time.perf_counter()
     algo = _algorithm_of(config, AlgorithmType.GA_CONTRACT_NET)
     seed = int((config or {}).get("seed", 42))
-    tasks, _, pareto = solve(list(orders), resources, algorithm=algo, seed=seed)
-    return _build_result(tasks, list(orders), resources, algo,
-                         time.perf_counter() - t0, "SCH_GA", pareto=pareto)
+    mat_adj = (config or {}).get("material_adjustments")
+    tasks, _, pareto = solve(
+        list(orders), resources, algorithm=algo, seed=seed, material_adjustments=mat_adj
+    )
+    return _build_result(
+        tasks, list(orders), resources, algo,
+        time.perf_counter() - t0, "SCH_GA", pareto=pareto, material_adjustments=mat_adj,
+    )
 
 
 # ------------------------------------------------------------------
@@ -205,10 +227,14 @@ def reschedule(
     seed = int((config or {}).get("seed", 42))
     before_obj = compute_objectives(previous_schedule.tasks, current_state.orders, resources)
 
-    # 复制资源快照，避免就地修改污染调用方传参
+    # 复制资源快照，避免就地修改污染调用方传参；对齐当前事件发生时刻为重排下界
     work_resources = resources.model_copy(deep=True)
+    work_resources.current_time = max(work_resources.current_time, event.event_time)
     orders = [o.model_copy(deep=True) for o in current_state.orders]
-    material_adjustments: dict[str, list[tuple[float, float]]] = {}
+    prior_adjustments = (config or {}).get("material_adjustments") or {}
+    material_adjustments: dict[str, list[tuple[float, float]]] = {
+        k: list(v) for k, v in prior_adjustments.items()
+    }
     failed_machine: str | None = None
 
     # 步骤 1：按事件类型更新运行环境与订单池
@@ -222,9 +248,9 @@ def reschedule(
         target.unavailable_windows.append(win)
     elif event.event_type == EventType.MATERIAL_SHORTAGE:
         parsed = MaterialShortagePayloadSchema.model_validate(event.payload or {})
-        material_adjustments[parsed.material_id] = [
+        material_adjustments.setdefault(parsed.material_id, []).append(
             (event.event_time, -parsed.shortage_qty)
-        ]
+        )
         if parsed.restock_qty > 0:
             target_mat = next((m for m in work_resources.materials if m.material_id == parsed.material_id), None)
             if target_mat is not None:
@@ -258,7 +284,7 @@ def reschedule(
                 fixed_tasks.append(t.model_copy(deep=True))
         # SCHEDULED / WAITING 等未开工任务自然进入重排
 
-    # 步骤 3：在冻结约束下重新解码
+    # 步骤 3：在冻结约束与物料账本下重新解码，并同步检查 C07 已完成任务不可变
     ordered = sorted(orders, key=lambda o: (-o.priority, o.due_time, o.order_id))
     after_tasks = decode_sequence(
         ordered,
@@ -267,12 +293,21 @@ def reschedule(
         remaining_override=remaining_override,
         prefer_min_setup=True,
         setup_weight=1.2,
+        material_adjustments=material_adjustments,
     )
     elapsed = time.perf_counter() - t0
+    locked_completed_ids = {t.task_id for t in fixed_tasks if t.status == TaskStatus.COMPLETED}
+    prev_tasks_map = {t.task_id: t for t in fixed_tasks}
     after_schedule = _build_result(
-        after_tasks, orders, work_resources, previous_schedule.algorithm, elapsed,
+        after_tasks,
+        orders,
+        work_resources,
+        previous_schedule.algorithm,
+        elapsed,
         f"{previous_schedule.schedule_id}_R",
         material_adjustments=material_adjustments,
+        locked_completed_ids=locked_completed_ids,
+        previous_tasks_map=prev_tasks_map,
     )
     after_obj = after_schedule.objective_values
 

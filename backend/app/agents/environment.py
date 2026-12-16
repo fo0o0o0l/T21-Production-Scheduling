@@ -234,11 +234,12 @@ def negotiate_and_optimize(
     # 步骤 4：调用注入的全局优化器产出最优方案。
     schedule = _call_optimizer(optimizer_fn, tasks, state, candidate_bids, config)
 
-    # 步骤 5：根据优化结果的设备指派下发 ACCEPT / REJECT。
+    # 步骤 5：根据优化结果的设备指派下发 ACCEPT / REJECT（优先按 task_id 匹配，兜底按 (order_id, sequence_no) 对齐 D 生成的 Txxx 编号）。
     chosen_by_task = {t.task_id: t.machine_id for t in schedule.tasks}
+    chosen_by_step = {(t.order_id, t.sequence_no): t.machine_id for t in schedule.tasks}
     for task in tasks:
         compatible = [d for d in device_agents if d.can_process(task.process_id)]
-        winner = chosen_by_task.get(task.task_id)
+        winner = chosen_by_task.get(task.task_id) or chosen_by_step.get((task.order_id, task.sequence_no))
         for device in compatible:
             mtype = MessageType.ACCEPT if device.machine_id == winner else MessageType.REJECT
             bus.send(

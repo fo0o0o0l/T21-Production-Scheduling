@@ -9,7 +9,7 @@ export const useSystemStore = defineStore('system', {
   state: () => ({
     loading: false,
     errorMessage: '',
-    dataMode: 'adapter_preview',
+    dataMode: 'real_simulation',
     running: false,
     wsStatus: 'disconnected',
     simulationState: {
