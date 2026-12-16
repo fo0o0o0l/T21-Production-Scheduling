@@ -7,8 +7,12 @@
 
 ## 1. 全局通信约定
 
-- **HTTP Base URL**：`http://127.0.0.1:8000/api/v1`（前端通过 `.env` 中的 `VITE_API_BASE_URL` 读取）
-- **WebSocket URL**：`ws://127.0.0.1:8000/ws/simulation`（通过 `VITE_WS_URL` 读取）
+- **HTTP Base URL**：
+  - 生产单端口托管模式（`一键启动.bat` / 后端直接托管 `frontend/dist`）：默认使用同源相对路径 `/api/v1`，自动适配 `127.0.0.1:8000` 与局域网 IP；
+  - Vite 本地开发模式：通过 `frontend/.env.development` 中的 `VITE_API_BASE_URL` 指向 `http://127.0.0.1:8000/api/v1`。
+- **WebSocket URL**：
+  - 生产单端口模式：自动按当前浏览器 `protocol`（`ws:` / `wss:`）与 `host` 拼接 `/ws/simulation`；
+  - Vite 开发模式：通过 `VITE_WS_URL` 指向 `ws://127.0.0.1:8000/ws/simulation`。
 - **时间单位**：
   - 排程、交期、释放时间、故障窗、仿真时钟统一为 **仿真分钟（`float`）**。
   - 算法执行耗时、重调度响应耗时统一为 **真实墙钟秒（`float`）**。
@@ -166,6 +170,9 @@
 ### `GET /api/v1/simulation/state`
 - **响应 `data`**：`SimulationStateSchema`（当前 `simulation_time`、8+ 台设备、订单、任务、物料与人员实时快照）。
 
+### `GET /api/v1/simulation/overview`
+- **响应 `data`**：首屏一站式总览快照（含 `data_mode`、`running`、`state`、`resources`、`latest_schedule`、`agent_statuses`、`agent_messages`）。
+
 ### `POST /api/v1/simulation/start`
 - **请求体**：`{"seed": 42, "step_minutes": 10.0}`（可选）
 - **响应 `data`**：启动后的 `SimulationStateSchema`。
@@ -175,7 +182,11 @@
 - **响应 `data`**：推进后的 `SimulationStateSchema`。
 
 ### `POST /api/v1/simulation/stop` / `POST /api/v1/simulation/reset`
-- **响应 `data`**：`{"running": false, "simulation_time": 0.0}` 或重置后的 `SimulationStateSchema`。
+- **响应 `data`**：暂停或轻量重置仿真时钟（`t=0.0`，清除设备故障窗、保留新增订单与历史实验）后的 `SimulationStateSchema`。
+
+### `POST /api/v1/simulation/factory-reset`
+- **用途**：一键恢复出厂基准数据，清空历史排产方案、新增订单、扰动事件、智能体协商报文与实验对比结果，按外键顺序重建 15 张表初始基准数据并通过 WebSocket 广播刷新。
+- **响应 `data`**：恢复后的初始 `SimulationStateSchema`。
 
 ---
 
