@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+import zipfile
 from fastapi.testclient import TestClient
 import pytest
 from sqlalchemy import create_engine
@@ -375,5 +376,31 @@ def test_factory_reset_restores_benchmark_and_clears_history(api_client: TestCli
     assert overview["latest_schedule"] is None
     assert len(overview["state"]["orders"]) == 15
     assert overview["state"]["tasks"] == []
+
+
+def test_package_release_script_produces_clean_archive(tmp_path: Path) -> None:
+    """校验跨盘符打包脚本：默认输出到项目同级目录，包内结构完整且不含缓存/库/环境目录。"""
+    from package_release import DEFAULT_ARCHIVE_NAME, DEFAULT_OUTPUT_PATH, PROJECT_ROOT as PACK_ROOT, create_release_archive
+
+    assert DEFAULT_OUTPUT_PATH == PACK_ROOT.parent / DEFAULT_ARCHIVE_NAME
+    assert PACK_ROOT not in DEFAULT_OUTPUT_PATH.parents and DEFAULT_OUTPUT_PATH.parent != PACK_ROOT
+
+    zip_path, count = create_release_archive(project_root=PACK_ROOT, output_path=tmp_path / "release.zip")
+    assert zip_path.is_file()
+    assert count > 20
+
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        names = set(zf.namelist())
+        assert "T21生产调度系统/一键启动.bat" in names
+        assert "T21生产调度系统/backend/app/main.py" in names
+        assert "T21生产调度系统/scripts/init_database.py" in names
+        assert "T21生产调度系统/data/generated/benchmark_case.json" in names
+        assert "T21生产调度系统/frontend/dist/index.html" in names
+
+        forbidden_markers = (".venv", "node_modules", ".git/", "__pycache__", ".pytest_cache")
+        for entry in names:
+            assert not any(marker in entry for marker in forbidden_markers), f"意外包含排除目录: {entry}"
+            assert not entry.endswith((".db", ".pyc", ".zip")), f"意外包含排除文件: {entry}"
+
 
 
