@@ -5,8 +5,8 @@
   1. `router`（前缀 `/api/v1/simulation`）：供前端发起启动、单步推进、暂停、重置及拉取全量快照；
   2. `ws_router`（无前缀）：提供 WebSocket 端点 `/ws/simulation`，由 `app/main.py` 单独挂载到根路径，
      确保前端 `ws://127.0.0.1:8000/ws/simulation` 不会被误加 `/api/v1` 前缀。
-- 当前底层统一委托 `runtime_bridge`（基于真实 SQLite 数据运行的过渡适配器，`data_mode="adapter_preview"`），
-  待成员 B 交付独立离散事件仿真器后，只需替换此处调用目标，所有接口与参数契约保持 100% 不变。
+- 当前底层统一委托业务编排层 `SimulationService` 驱动真实 B/C/D 协同引擎（`data_mode="real_simulation"`），
+  路由层仅负责 HTTP/WebSocket 入参校验、统一 `ApiResponse` 包装与态势广播。
 
 【调用方】`app/main.py`（自动挂载）；前端 `src/api/t21Api.js` 与 `src/api/wsClient.js`。
 """
@@ -14,10 +14,10 @@
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
-from app.api._runtime_bridge import runtime_bridge, ws_manager
-from app.database.repositories import AgentEventRepository, ResourceRepository
+from app.api._runtime_bridge import ws_manager
 from app.database.session import SessionLocal, get_db
 from app.schemas import ApiResponse, SimulationStateSchema
+from app.services import SimulationService
 
 # HTTP REST 路由与 WebSocket 路由拆开定义，避免 WS 路径受到 prefix="/api/v1/simulation" 影响
 router = APIRouter(prefix="/api/v1/simulation", tags=["simulation"])
@@ -54,7 +54,7 @@ def get_simulation_state(db: Session = Depends(get_db)) -> ApiResponse[Simulatio
 
     【调用方】前端定时兜底刷新、集成测试校验推进结果。
     """
-    state = runtime_bridge.ensure_state(db)
+    state = SimulationService.get_state(db)
     return ApiResponse(code=0, message="success", data=state)
 
 
@@ -64,34 +64,17 @@ def get_simulation_overview(db: Session = Depends(get_db)) -> ApiResponse[dict]:
 
     【为什么单独设计 overview 聚合接口？】
     前端进入任意监控页或刷新页面时，只需要发这 1 次 HTTP 请求，就能同时拿到：
-    - `data_mode`: 当前运行模式标识（`"adapter_preview"`，前端据此显示过渡模式徽章）；
+    - `data_mode`: 当前运行模式标识（`"real_simulation"`，前端据此显示真实仿真引擎运行状态）；
     - `running`: 仿真运行/暂停开关；
     - `state` & `resources`: 产线最新实时状态与静态工艺/换型配置；
     - `latest_schedule`: 最新甘特图调度方案；
     - `agent_statuses` & `agent_messages`: 多智能体卡片状态与合同网协商日志（优先读数据库历史消息）。
     【调用方】前端 `src/stores/systemStore.js` 的 `fetchOverview()`。
     """
-    # 步骤 1：保证内存仿真上下文已从 SQLite 初始化就绪
-    state = runtime_bridge.ensure_state(db)
-    # 步骤 2：加载当前时刻完整资源快照与数据库持久化的 Agent 协商消息
-    resources = ResourceRepository.load_resource_snapshot(db, current_time=state.simulation_time)
-    db_msgs = AgentEventRepository.list_messages(db, limit=100)
-    messages = db_msgs or runtime_bridge.agent_messages
-    # 步骤 3：组装统一响应包装返回
     return ApiResponse(
         code=0,
         message="success",
-        data={
-            "data_mode": runtime_bridge.data_mode,
-            "running": runtime_bridge.running,
-            "state": state.model_dump(mode="json"),
-            "resources": resources.model_dump(mode="json"),
-            "latest_schedule": runtime_bridge.latest_schedule.model_dump(mode="json")
-            if runtime_bridge.latest_schedule
-            else None,
-            "agent_statuses": [a.model_dump(mode="json") for a in runtime_bridge.get_agent_statuses(db)],
-            "agent_messages": [m.model_dump(mode="json") for m in messages],
-        },
+        data=SimulationService.get_overview(db),
     )
 
 
@@ -104,7 +87,7 @@ async def start_simulation(
 
     【调用方】前端 `LineMonitorView.vue` / `MainLayout.vue`「启动仿真」按钮。
     """
-    state = runtime_bridge.start(db, step_minutes=payload.step_minutes)
+    state = SimulationService.start(db, step_minutes=payload.step_minutes)
     # 通过 WebSocket 通知所有已打开页面实时刷新仿真时钟与设备灯状态
     await ws_manager.broadcast_json(
         {"type": "state_update", "simulation_time": state.simulation_time, "data": state.model_dump(mode="json")}
@@ -121,7 +104,7 @@ async def step_simulation(
 
     【调用方】前端「步进 +15 分钟」控制按钮与自动化推进循环。
     """
-    state = runtime_bridge.step(db, until=payload.until, delta_minutes=payload.delta_minutes)
+    state = SimulationService.step(db, until=payload.until, delta_minutes=payload.delta_minutes)
     await ws_manager.broadcast_json(
         {"type": "state_update", "simulation_time": state.simulation_time, "data": state.model_dump(mode="json")}
     )
@@ -134,7 +117,7 @@ async def stop_simulation(db: Session = Depends(get_db)) -> ApiResponse[Simulati
 
     【调用方】前端「停止/暂停」按钮。
     """
-    state = runtime_bridge.stop(db)
+    state = SimulationService.stop(db)
     await ws_manager.broadcast_json(
         {"type": "state_update", "simulation_time": state.simulation_time, "data": state.model_dump(mode="json")}
     )
@@ -147,7 +130,7 @@ async def reset_simulation(db: Session = Depends(get_db)) -> ApiResponse[Simulat
 
     【调用方】前端「重置仿真」按钮、演示前快速复位现场。
     """
-    state = runtime_bridge.reset(db)
+    state = SimulationService.reset(db)
     await ws_manager.broadcast_json(
         {"type": "state_update", "simulation_time": state.simulation_time, "data": state.model_dump(mode="json")}
     )
@@ -160,7 +143,7 @@ async def factory_reset_simulation(db: Session = Depends(get_db)) -> ApiResponse
 
     【调用方】前端顶栏「恢复初始数据」按钮。
     """
-    state = runtime_bridge.factory_reset(db)
+    state = SimulationService.factory_reset(db)
     await ws_manager.broadcast_json(
         {"type": "state_update", "simulation_time": state.simulation_time, "data": state.model_dump(mode="json")}
     )
@@ -184,7 +167,7 @@ async def simulation_websocket(websocket: WebSocket) -> None:
     try:
         # 建连后立刻用短会话取一次当前状态作为首帧推给客户端
         with SessionLocal() as db:
-            state = runtime_bridge.ensure_state(db)
+            state = SimulationService.get_state(db)
             await websocket.send_json(
                 {
                     "type": "state_update",
@@ -196,7 +179,7 @@ async def simulation_websocket(websocket: WebSocket) -> None:
         while True:
             msg = await websocket.receive_text()
             if msg == "ping":
-                await websocket.send_json({"type": "pong", "simulation_time": runtime_bridge.simulation_time})
+                await websocket.send_json({"type": "pong", "simulation_time": SimulationService.current_time()})
     except WebSocketDisconnect:
         # 客户端正常关闭连接时清理连接池引用
         ws_manager.disconnect(websocket)

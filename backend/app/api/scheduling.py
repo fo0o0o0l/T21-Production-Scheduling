@@ -12,12 +12,11 @@
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
-from app.api._runtime_bridge import runtime_bridge, ws_manager
+from app.api._runtime_bridge import ws_manager
 from app.core.constants import AlgorithmType
-from app.core.exceptions import NotFoundError
-from app.database.repositories import ScheduleRepository
 from app.database.session import get_db
 from app.schemas import ApiResponse, ParetoPointSchema, ScheduleResultSchema
+from app.services import SchedulingService, SimulationService
 
 router = APIRouter(prefix="/api/v1/scheduling", tags=["scheduling"])
 
@@ -46,18 +45,18 @@ async def run_scheduling(
     """执行指定排程算法、自动运行 C01~C10 约束断言、落库并通过 WebSocket 通知所有前端视图刷新。
 
     【执行步骤】
-    1. 委托 `runtime_bridge.run_schedule` 完成排程解码、Pareto 非支配解构建、硬约束断言及 SQLite 落库；
+    1. 委托 `SchedulingService.run_schedule` 完成排程解码、Pareto 非支配解构建、硬约束断言及 SQLite 落库；
     2. 取最新数字孪生仿真状态，广播 `"state_update"` 消息让其他已开启的监控标签页自动联动更新；
     3. 返回包含 `schedule_id`、目标值、甘特图任务与 Pareto 前沿的完整结果。
     【调用方】前端调度控制台「生成并下发调度方案」按钮。
     """
-    result = runtime_bridge.run_schedule(
+    result = SchedulingService.run_schedule(
         db,
         algorithm=payload.algorithm,
         seed=payload.seed,
         apply_to_simulation=payload.apply_to_simulation,
     )
-    state = runtime_bridge.ensure_state(db)
+    state = SimulationService.get_state(db)
     await ws_manager.broadcast_json(
         {"type": "state_update", "simulation_time": state.simulation_time, "data": state.model_dump(mode="json")}
     )
@@ -71,10 +70,7 @@ def get_latest_schedule(db: Session = Depends(get_db)) -> ApiResponse[ScheduleRe
     【路径顺序坑】本路由必须写在 `/{schedule_id}` 之前，否则访问 `/latest` 会匹配到 `/{schedule_id}`！
     【调用方】前端首次加载恢复甘特图、自动化联调探测。
     """
-    if runtime_bridge.latest_schedule is not None:
-        return ApiResponse(code=0, message="success", data=runtime_bridge.latest_schedule)
-    recent = ScheduleRepository.list_schedules(db, limit=1)
-    return ApiResponse(code=0, message="success", data=recent[0] if recent else None)
+    return ApiResponse(code=0, message="success", data=SchedulingService.get_latest_schedule(db))
 
 
 @router.get("/{schedule_id}", response_model=ApiResponse[ScheduleResultSchema])
@@ -86,12 +82,7 @@ def get_schedule_detail(
 
     【调用方】重调度历史追溯、接口自动化测试。
     """
-    if runtime_bridge.latest_schedule and runtime_bridge.latest_schedule.schedule_id == schedule_id:
-        return ApiResponse(code=0, message="success", data=runtime_bridge.latest_schedule)
-    loaded = ScheduleRepository.get_schedule(db, schedule_id)
-    if loaded is None:
-        raise NotFoundError(f"调度方案 {schedule_id} 不存在")
-    return ApiResponse(code=0, message="success", data=loaded)
+    return ApiResponse(code=0, message="success", data=SchedulingService.get_schedule_detail(db, schedule_id))
 
 
 @router.get("/{schedule_id}/pareto", response_model=ApiResponse[list[ParetoPointSchema]])
@@ -103,9 +94,4 @@ def get_schedule_pareto(
 
     【调用方】前端 `ParetoChart.vue` 渲染多目标散点及交互式点选切换甘特图方案。
     """
-    if runtime_bridge.latest_schedule and runtime_bridge.latest_schedule.schedule_id == schedule_id:
-        return ApiResponse(code=0, message="success", data=runtime_bridge.latest_schedule.pareto_front)
-    points = ScheduleRepository.get_pareto_front(db, schedule_id)
-    if points is None:
-        raise NotFoundError(f"调度方案 {schedule_id} 不存在")
-    return ApiResponse(code=0, message="success", data=points)
+    return ApiResponse(code=0, message="success", data=SchedulingService.get_pareto_front(db, schedule_id))
