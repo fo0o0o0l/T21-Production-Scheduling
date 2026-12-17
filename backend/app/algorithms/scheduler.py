@@ -69,6 +69,9 @@ def _build_result(
     material_adjustments: dict[str, list[tuple[float, float]]] | None = None,
     locked_completed_ids: set[str] | None = None,
     previous_tasks_map: dict[str, TaskSchema] | None = None,
+    in_progress_tasks: dict[str, TaskSchema] | None = None,
+    failed_machines: set[str] | None = None,
+    event_time: float | None = None,
 ) -> ScheduleResultSchema:
     """统一组装返回信封：强制全约束校验 + KPI 计算 + 方案 ID。"""
     violations = validate_constraints(
@@ -78,6 +81,9 @@ def _build_result(
         locked_completed_ids=locked_completed_ids,
         previous_tasks_map=previous_tasks_map,
         material_adjustments=material_adjustments,
+        in_progress_tasks=in_progress_tasks,
+        failed_machines=failed_machines,
+        event_time=event_time,
     )
     obj = compute_objectives(tasks, orders, resources)
     return ScheduleResultSchema(
@@ -120,18 +126,41 @@ def run_heuristic(
     resources: ResourceSnapshotSchema,
     config: dict | None = None,
 ) -> ScheduleResultSchema:
-    """生成考虑交期紧迫度与换型成本的启发式方案（EDD + 最小换型合批）。"""
+    """生成考虑交期紧迫度与换型成本的启发式方案（多规则组合择优 + 最小换型合批）。
+
+    为避免单一 EDD 规则在非流水工艺路线上退化，本入口在 EDD / 优先级+交期 / 同型号归堆 /
+    短单优先 / FIFO 五组经典规则中分别解码，按统一口径 weighted_score 取最优；
+    同时保留机械 FIFO 方案作为兜底，保证启发式综合分不低于 FIFO 基线。
+    """
     t0 = time.perf_counter()
     mat_adj = (config or {}).get("material_adjustments")
-    ordered = sorted(
-        orders,
-        key=lambda o: (o.due_time - o.release_time, -o.priority, o.product_type, o.order_id),
+    rule_orders = [
+        sorted(orders, key=lambda o: (o.due_time - o.release_time, -o.priority, o.product_type, o.order_id)),
+        sorted(orders, key=lambda o: (-o.priority, o.due_time, o.order_id)),
+        sorted(orders, key=lambda o: (o.product_type, o.due_time, o.order_id)),
+        sorted(orders, key=lambda o: (o.quantity, o.due_time, o.order_id)),
+        sorted(orders, key=lambda o: (o.release_time, o.order_id)),
+    ]
+    best_tasks: list[TaskSchema] | None = None
+    best_obj: ObjectiveValuesSchema | None = None
+    for ordered in rule_orders:
+        candidate = decode_sequence(
+            ordered, resources, prefer_min_setup=True, setup_weight=1.6,
+            material_adjustments=mat_adj,
+        )
+        obj = compute_objectives(candidate, orders, resources)
+        if best_obj is None or obj.weighted_score > best_obj.weighted_score:
+            best_tasks, best_obj = candidate, obj
+    # 机械 FIFO 兜底：保证启发式不会劣于规则基线。
+    fifo_tasks = decode_sequence(
+        sorted(orders, key=lambda o: (o.release_time, o.order_id)),
+        resources, prefer_min_setup=False, material_adjustments=mat_adj,
     )
-    tasks = decode_sequence(
-        ordered, resources, prefer_min_setup=True, setup_weight=1.2, material_adjustments=mat_adj
-    )
+    fifo_obj = compute_objectives(fifo_tasks, orders, resources)
+    if best_obj is None or fifo_obj.weighted_score > best_obj.weighted_score:
+        best_tasks = fifo_tasks
     return _build_result(
-        tasks, list(orders), resources, AlgorithmType.HEURISTIC,
+        best_tasks or [], list(orders), resources, AlgorithmType.HEURISTIC,
         time.perf_counter() - t0, "SCH_HEUR", material_adjustments=mat_adj,
     )
 
@@ -147,21 +176,33 @@ def optimize(
 ) -> ScheduleResultSchema:
     """运行 GA/NSGA-II 多目标优化，返回最优方案与 Pareto 前沿。
 
-    ``candidate_bids`` 为成员 C 合同网收集的设备投标报价（可选增强信息），
-    当前解码器以资源快照为准，预留该参数以容纳未来投标偏好注入。
+    ``candidate_bids`` 为成员 C 合同网收集的设备投标报价，解码器会按 (order_id, sequence_no)
+    将其与待排工序对齐，并让投标得分真正参与兼容机台的选择打分。
 
     :param orders: 订单集合。
     :param resources: 资源快照。
     :param candidate_bids: 合同网候选投标（可选）。
-    :param config: 可选配置（algorithm / seed / weights / material_adjustments 等）。
+    :param config: 可选配置（algorithm / seed / weights / material_adjustments / ga_* 等）。
     :return: 最优调度方案（含 pareto_front）。
     """
     t0 = time.perf_counter()
-    algo = _algorithm_of(config, AlgorithmType.GA_CONTRACT_NET)
-    seed = int((config or {}).get("seed", 42))
-    mat_adj = (config or {}).get("material_adjustments")
+    cfg = config or {}
+    algo = _algorithm_of(cfg, AlgorithmType.GA_CONTRACT_NET)
+    seed = int(cfg.get("seed", 42))
+    mat_adj = cfg.get("material_adjustments")
     tasks, _, pareto = solve(
-        list(orders), resources, algorithm=algo, seed=seed, material_adjustments=mat_adj
+        list(orders),
+        resources,
+        algorithm=algo,
+        seed=seed,
+        material_adjustments=mat_adj,
+        candidate_bids=candidate_bids,
+        population_size=int(cfg.get("population_size", 24)),
+        generations=int(cfg.get("generations", 18)),
+        crossover_rate=float(cfg.get("crossover_rate", 0.9)),
+        mutation_rate=float(cfg.get("mutation_rate", 0.3)),
+        elite_size=int(cfg.get("elite_size", 3)),
+        local_search_rounds=int(cfg.get("local_search_rounds", 0)),
     )
     return _build_result(
         tasks, list(orders), resources, algo,
@@ -298,6 +339,15 @@ def reschedule(
     elapsed = time.perf_counter() - t0
     locked_completed_ids = {t.task_id for t in fixed_tasks if t.status == TaskStatus.COMPLETED}
     prev_tasks_map = {t.task_id: t for t in fixed_tasks}
+    # C08 需要重调度前全部任务的真实在制状态：以孪生状态中的实时 status 覆盖旧方案快照。
+    live_status = {s.task_id: s.status for s in current_state.tasks}
+    in_progress_tasks: dict[str, TaskSchema] = {}
+    for t in previous_schedule.tasks:
+        snap = t.model_copy(deep=True)
+        if t.task_id in live_status:
+            snap.status = live_status[t.task_id]
+        in_progress_tasks[t.task_id] = snap
+    failed_machines = {failed_machine} if failed_machine else set()
     after_schedule = _build_result(
         after_tasks,
         orders,
@@ -308,6 +358,9 @@ def reschedule(
         material_adjustments=material_adjustments,
         locked_completed_ids=locked_completed_ids,
         previous_tasks_map=prev_tasks_map,
+        in_progress_tasks=in_progress_tasks,
+        failed_machines=failed_machines,
+        event_time=event.event_time,
     )
     after_obj = after_schedule.objective_values
 

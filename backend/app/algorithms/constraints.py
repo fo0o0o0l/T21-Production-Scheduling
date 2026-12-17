@@ -14,9 +14,10 @@ ScheduleResultSchema 复检（供 assert_schedule_valid 与实验模块调用）
 - C05 物料齐套：按时间轴累加期初库存、到货、事件调整与开工扣料，任何时刻不得为负；
 - C06 人员技能与时间：持证人数达标、技能匹配且同一工人时间不重叠；
 - C07 已完成任务锁定：重调度后 COMPLETED 任务的设备/起止时间不可变；
-- C08 在制任务规则：非故障设备 RUNNING 任务不被中断（由解码器 fixed_tasks 保证，本模块核 C07）；
+- C08 在制任务规则：非故障设备 RUNNING 任务不被中断；故障设备被中断任务只重排剩余工时；
 - C09 故障时间窗禁排：任务区间不得与设备 unavailable_windows 重叠；
-- C10 时长合法性：processing_time > 0、setup_time >= 0、end_time >= start_time。
+- C10 时长合法性：processing_time > 0、setup_time >= 0，且 end_time = start_time + setup_time + processing_time
+  （start_time 已含换型，规范 §5.4 统一口径）。
 
 【依赖边界】只依赖 A 公共契约（schemas/constants），不依赖 engine/B/C/database。
 """
@@ -25,6 +26,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 
+from app.core.constants import TaskStatus
 from app.schemas import (
     ConstraintViolationSchema,
     MachineSchema,
@@ -44,6 +46,9 @@ def validate_constraints(
     locked_completed_ids: set[str] | None = None,
     previous_tasks_map: dict[str, TaskSchema] | None = None,
     material_adjustments: dict[str, list[tuple[float, float]]] | None = None,
+    in_progress_tasks: dict[str, TaskSchema] | None = None,
+    failed_machines: set[str] | None = None,
+    event_time: float | None = None,
 ) -> list[ConstraintViolationSchema]:
     """逐条核验 C01~C10，返回违约明细列表（空列表代表全部通过）。
 
@@ -53,6 +58,9 @@ def validate_constraints(
     :param locked_completed_ids: 重调度中需冻结的已完成任务 ID 集合（C07）。
     :param previous_tasks_map: 冻结任务的重调度前快照（C07 对比用）。
     :param material_adjustments: {(material_id): [(event_time, delta)]} 事件挂账物料调整（C05）。
+    :param in_progress_tasks: 重调度前全部任务快照（按实时 status 覆盖），用于 C08 在制任务规则校验。
+    :param failed_machines: 本次扰动中发生故障的设备集合（C08 区分"非故障设备不可中断"与"故障设备只重排剩余工时"）。
+    :param event_time: 扰动发生的仿真时刻（C08 计算已被加工掉的工时）。
     :return: 违约清单，每项含 rule_id / rule_name / task_id / detail。
     """
     violations: list[ConstraintViolationSchema] = []
@@ -64,9 +72,18 @@ def validate_constraints(
 
     # 步骤 1：逐任务基础校验 C10 / C04 / C09 / C06(技能与人数)
     for t in tasks:
+        # 统一口径（规范 §5.4）：start_time 已含换型，end_time = start_time + setup_time + processing_time。
+        duration_ok = (
+            t.start_time is not None
+            and t.end_time is not None
+            and abs((t.end_time - t.start_time) - (t.setup_time + t.processing_time)) <= 1e-3
+        )
         if (t.processing_time <= 0 or t.setup_time < 0 or t.start_time is None
-                or t.end_time is None or t.end_time < t.start_time):
-            violations.append(_v("C10", "时长合法性", t.task_id, f"任务 {t.task_id} 工时或起止时间非法"))
+                or t.end_time is None or t.end_time < t.start_time or not duration_ok):
+            violations.append(_v(
+                "C10", "时长合法性", t.task_id,
+                f"任务 {t.task_id} 工时或起止时间非法（end-start 应等于 setup+processing）",
+            ))
             continue
 
         m = machine_map.get(t.machine_id or "")
@@ -175,6 +192,38 @@ def validate_constraints(
                     or old_t.end_time != new_t.end_time):
                 violations.append(_v("C07", "已完成任务锁定", tid,
                                      f"已完成任务 {tid} 在重调度后被非法修改"))
+
+    # 步骤 7：C08 在制任务独立校验。
+    # - 非故障设备上的 RUNNING 任务：物理上仍在机台加工，重调度后机台与起止时间必须完全不变；
+    # - 故障设备上的 RUNNING 任务：允许打断并改派/顺延，但只能重排剩余加工工时，不得整段重做。
+    if in_progress_tasks:
+        failed = failed_machines or set()
+        curr_map = {t.task_id: t for t in tasks}
+        for tid, prev in in_progress_tasks.items():
+            if prev.status != TaskStatus.RUNNING:
+                continue
+            new_t = curr_map.get(tid)
+            if new_t is None:
+                violations.append(_v("C08", "在制任务规则", tid,
+                                     f"在制任务 {tid} 在重调度后丢失"))
+                continue
+            if (prev.machine_id or "") not in failed:
+                if (new_t.machine_id != prev.machine_id
+                        or new_t.start_time != prev.start_time
+                        or new_t.end_time != prev.end_time):
+                    violations.append(_v("C08", "在制任务规则", tid,
+                                         f"非故障设备 {prev.machine_id} 上的在制任务 {tid} 被非法中断/改派"))
+            else:
+                expected_remaining = prev.processing_time
+                if event_time is not None and prev.start_time is not None:
+                    elapsed = max(0.0, event_time - prev.start_time - prev.setup_time)
+                    expected_remaining = max(1.0, prev.processing_time - elapsed)
+                if new_t.processing_time > expected_remaining + 0.01:
+                    violations.append(_v(
+                        "C08", "在制任务规则", tid,
+                        f"故障设备 {prev.machine_id} 上的中断任务 {tid} 未按剩余工时重排"
+                        f"（应 <= {expected_remaining:.2f}，实际 {new_t.processing_time:.2f}）",
+                    ))
 
     return violations
 

@@ -25,9 +25,9 @@ def compute_objectives(
     tasks: list[TaskSchema],
     orders: list[OrderSchema],
     resources: ResourceSnapshotSchema,
-    w_delivery: float = 0.45,
-    w_util: float = 0.35,
-    w_setup: float = 0.20,
+    w_delivery: float = 0.60,
+    w_util: float = 0.25,
+    w_setup: float = 0.15,
 ) -> ObjectiveValuesSchema:
     """按统一口径计算多目标 KPI。
 
@@ -36,7 +36,8 @@ def compute_objectives(
     2. makespan = max(end_time)；
     3. machine_utilization = sum(processing_time) / (设备数 × makespan) × 100（净加工，不含换模）；
     4. changeover_count / total_setup_time = setup_time>0 的任务数与换型耗时总和；
-    5. weighted_score = w_delivery×交付率 + w_util×利用率 + w_setup×(1 - 换模/加工比)。
+    5. weighted_score = w_delivery×交付率 + w_util×利用率 + w_setup×(1 - 换模/加工比)；
+       默认权重 0.60/0.25/0.15，明确把按期交付率作为第一主目标，利用率次之，换型最少化为辅助目标。
 
     :param tasks: 排程任务列表。
     :param orders: 订单集合。
