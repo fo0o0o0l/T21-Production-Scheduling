@@ -119,6 +119,12 @@ class ProductionSimulation:
         self._injected_events: list[DisturbanceEventSchema] = []
         # 当前已下发但未开工的原计划任务快照
         self._tasks: list[TaskSchema] = []
+        # task_id -> 任务快照的快速索引，供故障中断时回写剩余工时
+        self._task_by_id: dict[str, TaskSchema] = {}
+        # task_id -> 对应的 SimPy 加工进程句柄，供故障事件真实打断该进程
+        self._task_processes: dict[str, simpy.Process] = {}
+        # machine_id -> 当前正在该设备上执行的 task_id（每台设备同一时刻至多一个）
+        self._running_task_by_machine: dict[str, str] = {}
         # 事件进程是否已构建（惰性构建：允许 run 之前先 inject_event）
         self._processes_built: bool = False
         # 记录每台设备已加工的产品序列，供换型时间判定（同类产品连续生产换型为 0）
@@ -138,9 +144,13 @@ class ProductionSimulation:
         :return: 成功登记的工序数量。
         """
         self._tasks = [t.model_copy(deep=True) for t in schedule.tasks]
+        self._task_by_id = {t.task_id: t for t in self._tasks}
         # 重置任务运行时账本：未开工工序默认 SCHEDULED；设备累计产品序列清零。
         self._task_runtime.clear()
         self._machine_last_product.clear()
+        # 旧方案的加工进程句柄与在制设备占用关系一并作废，避免故障事件误打断新方案任务。
+        self._task_processes.clear()
+        self._running_task_by_machine.clear()
         for task in self._tasks:
             self._task_runtime[task.task_id] = {
                 "status": TaskStatus.SCHEDULED.value,
@@ -264,7 +274,9 @@ class ProductionSimulation:
         """向数字孪生环境注入三类扰动，更新真实资源状态并识别直接受影响的工序。
 
         支持类型（与 A 的 ``EventType`` 枚举一致）：
-        - ``MACHINE_FAILURE``：在目标设备写入不可用时间窗，标红设备并找出该时段占用它的任务；
+        - ``MACHINE_FAILURE``：在目标设备写入不可用时间窗，标红设备；若故障已开始，
+          立即向该设备上正在加工的 SimPy 进程投递中断，把任务置为 INTERRUPTED 并按
+          剩余工时改写快照，同时找出该时段占用该设备的任务作为受影响集；
         - ``MATERIAL_SHORTAGE``：在事件时刻挂账物料扣减（可选追加一笔紧急补货到货）；
         - ``NEW_ORDER``：把一个新订单并入订单池，供后续方案重排时纳入。
 
@@ -343,8 +355,15 @@ class ProductionSimulation:
                 machine_id = str(payload.get("machine_id", ""))
                 start = float(payload.get("down_start", event.event_time))
                 end = float(payload.get("down_end", start + 1.0))
-                # 已推进场景下用一次性 timeout 进程占据设备，模拟停机占用。
                 self.env.process(self._late_fault_process(machine_id, start, end))
+                # 故障已开始时，立即真实打断该设备上正在加工的 RUNNING 任务（规范 §7.0）。
+                if start <= self.env.now + _EPS and self.env.now < end - _EPS:
+                    interrupted_id = self._interrupt_running_task(machine_id, self.env.now)
+                    if interrupted_id is not None:
+                        interrupted.append(interrupted_id)
+            # 被中断的任务同时属于"需要重排的受影响任务"，合并去重后返回。
+            if interrupted:
+                affected = list(dict.fromkeys([*affected, *interrupted]))
 
         return EventInjectionResultSchema(
             event_id=event.event_id,
@@ -434,6 +453,10 @@ class ProductionSimulation:
         )
         setup = float(task.setup_time or 0.0)
         proc = float(task.processing_time)
+        # 记录原始净加工工时：故障中断后 task.processing_time 会改写为剩余工时，原值必须留档。
+        rt.setdefault("original_processing_time", proc)
+        # 登记本工序的 SimPy 进程句柄，故障事件据此真实 interrupt 加工进程。
+        self._task_processes[task.task_id] = self.env.active_process
         start_val = float(task.start_time or 0.0)
         # 兼容两种时间口径：
         # 1) D 调度器与甘特图口径（end_time - start_time >= setup + proc）：start_time 已是含换型的总起点；
@@ -462,6 +485,8 @@ class ProductionSimulation:
                 yield req
             try:
                 rt["status"] = TaskStatus.RUNNING.value
+                # 登记"该设备当前在制任务"，故障事件按设备号即可定位要打断的进程。
+                self._running_task_by_machine[machine_id] = task.task_id
                 if rt.get("actual_start") is None:
                     rt["actual_start"] = round(self.env.now, 4)
                 # 真实执行换型等待（序列相关换型时间由调度阶段写入 setup_time）。
@@ -476,7 +501,15 @@ class ProductionSimulation:
                 # 记录设备最后加工产品，供后续同类产品换型=0 的语义保持一致。
                 if task.product_type:
                     self._machine_last_product[machine_id] = task.product_type
+            except simpy.Interrupt:
+                # 设备故障事件真实打断加工进程：置 INTERRUPTED，并按剩余工时写入待重排任务。
+                if rt.get("status") != TaskStatus.INTERRUPTED.value:
+                    remaining = self._remaining_processing_time(task, self.env.now)
+                    self._mark_interrupted(task, remaining, self.env.now)
             finally:
+                # 工序结束（含被中断）后解除设备在制占用登记并释放全部工人资源。
+                if self._running_task_by_machine.get(machine_id) == task.task_id:
+                    self._running_task_by_machine.pop(machine_id, None)
                 for wid, req in zip(valid_workers, worker_reqs):
                     self._worker_resources[wid].release(req)
 
@@ -497,17 +530,85 @@ class ProductionSimulation:
             yield self.env.timeout(max(0.0, overlap.end_time - now))
 
     def _late_fault_process(self, machine_id: str, start: float, end: float):
-        """仿真已推进后注入故障：用一次性设备占用进程模拟 [start, end] 停机。"""
-        mres = self._machine_resources.get(machine_id)
-        if mres is None:
+        """故障停机 simpy 进程：到点后真实打断该设备上正在执行的工序，并封锁到恢复时刻。
+
+        与旧实现"仅申请设备资源占位"不同：本进程在故障开始时刻会调用
+        :meth:`_interrupt_running_task`，向正在加工的 SimPy 进程投递 ``Interrupt``
+        事件，使 RUNNING 任务真正停在故障时刻并回写剩余工时（规范 §7.0）。
+        """
+        # 故障窗整体已过去（例如重下发方案时重放历史事件）：直接跳过，避免误伤新任务。
+        if end <= self.env.now + _EPS:
             return
         yield self.env.timeout(max(0.0, start - self.env.now))
-        with mres.request() as req:
-            yield req
-            machine = self._machine_by_id.get(machine_id)
-            if machine is not None:
-                machine.status = MachineStatus.DOWN
-            yield self.env.timeout(max(0.0, end - self.env.now))
+        if end <= self.env.now + _EPS:
+            return
+        machine = self._machine_by_id.get(machine_id)
+        if machine is not None:
+            machine.status = MachineStatus.DOWN
+        self._interrupt_running_task(machine_id, self.env.now)
+        yield self.env.timeout(max(0.0, end - self.env.now))
+
+    # ------------------------------------------------------------------
+    # 内部：故障中断与剩余工时
+    # ------------------------------------------------------------------
+    def _interrupt_running_task(self, machine_id: str, at: float) -> str | None:
+        """真实打断某设备上正在加工的 RUNNING 任务，返回被中断的任务 ID（无则 None）。
+
+        执行顺序：先按故障时刻结算剩余工时并写运行时账本/任务快照，再向 SimPy 进程
+        投递 ``Interrupt``；加工进程在 ``except simpy.Interrupt`` 中释放设备与工人资源。
+        """
+        task_id = self._running_task_by_machine.get(machine_id)
+        if not task_id:
+            return None
+        rt = self._task_runtime.get(task_id)
+        if rt is None or rt.get("status") != TaskStatus.RUNNING.value:
+            # 该设备已无在制任务（可能刚被同一故障窗的前一个进程打断）。
+            self._running_task_by_machine.pop(machine_id, None)
+            return None
+        task = self._task_by_id.get(task_id)
+        if task is None:
+            return None
+        remaining = self._remaining_processing_time(task, at)
+        if remaining <= _EPS:
+            # 故障时刻恰好已加工完：交给任务自身的完工事件收尾，避免重复扣料或 0 工时任务。
+            return None
+        self._mark_interrupted(task, remaining, at)
+        process = self._task_processes.get(task_id)
+        if process is not None and process.is_alive:
+            process.interrupt()
+        return task_id
+
+    def _remaining_processing_time(self, task: TaskSchema, at: float) -> float:
+        """按"原始净加工工时 - 已加工时长"换算剩余加工工时（不含已消耗的换型时间）。"""
+        rt = self._task_runtime.get(task.task_id, {})
+        original = float(rt.get("original_processing_time", task.processing_time))
+        actual_start = rt.get("actual_start")
+        if actual_start is None:
+            return round(original, 4)
+        setup = float(task.setup_time or 0.0)
+        processed = max(0.0, at - float(actual_start) - setup)
+        return round(max(0.0, original - processed), 4)
+
+    def _mark_interrupted(self, task: TaskSchema, remaining: float, at: float) -> None:
+        """把任务置为 INTERRUPTED，并把剩余加工工时写回快照供后续重排直接使用。
+
+        - 运行时账本记录 ``remaining_processing_time`` / ``interrupted_at``，便于查询；
+        - 任务快照的 ``processing_time`` 改写为剩余工时、``end_time`` 置空（未完工），
+          重调度模块据此生成"后半段续排"任务（规范 §7.0 第 1 条）。
+        """
+        rt = self._task_runtime.setdefault(task.task_id, {})
+        if remaining <= _EPS:
+            # 边界兜底：无剩余工时则不产生 INTERRUPTED 任务，由原加工进程正常完工。
+            return
+        rt["status"] = TaskStatus.INTERRUPTED.value
+        rt["remaining_processing_time"] = remaining
+        rt["interrupted_at"] = round(at, 4)
+        rt["actual_end"] = None
+        task.status = TaskStatus.INTERRUPTED
+        task.processing_time = remaining
+        task.end_time = None
+        if rt.get("actual_start") is not None:
+            task.start_time = rt["actual_start"]
 
     def _consume_materials(self, task: TaskSchema, at_time: float) -> None:
         """按工艺路线的 BOM 定额，在工序完工时刻扣减对应物料账本。"""
