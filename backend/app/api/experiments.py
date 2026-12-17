@@ -11,11 +11,10 @@
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
-from app.api._runtime_bridge import runtime_bridge
 from app.core.constants import AlgorithmType
-from app.database.repositories import ExperimentRepository
 from app.database.session import get_db
 from app.schemas import ApiResponse, ExperimentRecordSchema
+from app.services import ExperimentService
 
 router = APIRouter(prefix="/api/v1/experiments", tags=["experiments"])
 
@@ -41,7 +40,7 @@ def run_experiments(
 
     【调用方】前端 `ExperimentsView.vue`「运行批量对比实验」按钮及 `tests/test_api.py`。
     """
-    records = runtime_bridge.run_experiments(
+    records = ExperimentService.run_experiments(
         db,
         experiment_ids=payload.experiment_ids,
         seed=payload.seed,
@@ -59,5 +58,5 @@ def list_experiment_results(
 
     【调用方】前端 `ExperimentsView.vue` 页面初始化加载与条件筛选切换。
     """
-    records = ExperimentRepository.list_records(db, scenario=scenario, algorithm=algorithm)
+    records = ExperimentService.list_results(db, scenario=scenario, algorithm=algorithm)
     return ApiResponse(code=0, message="success", data=records)

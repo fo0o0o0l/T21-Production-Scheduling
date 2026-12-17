@@ -11,11 +11,11 @@
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
-from app.api._runtime_bridge import runtime_bridge, ws_manager
+from app.api._runtime_bridge import ws_manager
 from app.core.constants import EventType
-from app.database.repositories import AgentEventRepository
 from app.database.session import get_db
 from app.schemas import ApiResponse, DisturbanceEventSchema, RescheduleComparisonSchema
+from app.services import EventService, SimulationService
 
 router = APIRouter(prefix="/api/v1/events", tags=["events"])
 
@@ -47,7 +47,7 @@ async def inject_event(
     3. 重排后执行 C01~C10 全套断言校验，记录真实重调度耗时（墙钟秒 <= 5s）并持久化事件与方案；
     4. 通过 WebSocket 向前端推送 `"disturbance_rescheduled"` 事件通知面板自动更新。
     """
-    comparison = runtime_bridge.inject_event_and_reschedule(
+    comparison = EventService.inject_event_and_reschedule(
         db,
         event_type=request.event_type,
         event_time=request.event_time,
@@ -57,7 +57,7 @@ async def inject_event(
     await ws_manager.broadcast_json(
         {
             "type": "disturbance_rescheduled",
-            "simulation_time": runtime_bridge.simulation_time,
+            "simulation_time": SimulationService.current_time(),
             "data": comparison.model_dump(mode="json"),
         }
     )
@@ -74,5 +74,5 @@ def list_events(
 
     【调用方】前端 `systemStore.fetchEvents()` 与异常事件日志表格。
     """
-    events = AgentEventRepository.list_events(db, event_type=event_type, limit=limit)
+    events = EventService.list_events(db, event_type=event_type, limit=limit)
     return ApiResponse(code=0, message="success", data=events)
