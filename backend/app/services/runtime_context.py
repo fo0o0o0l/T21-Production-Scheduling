@@ -21,6 +21,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 from app.agents import create_agent_context, negotiate_and_optimize
 from app.algorithms import (
+    assert_schedule_valid,
     optimize as d_optimize,
     reschedule as d_reschedule,
     run_fifo as d_run_fifo,
@@ -88,6 +89,47 @@ from app.simulation import (
     inject_simulation_event,
     run_simulation,
 )
+
+
+def _canonical_task_id(order_id: str, sequence_no: int) -> str:
+    """统一任务 ID 口径：全系统固定使用 `<order_id>-S<sequence_no>`（如 `O001-S1`）。
+
+    【为什么要统一？】解码器内部曾按排程先后生成 `T001` 递增编号，导致合同网投标键
+    （`O001-S1`）与最终方案任务 ID（`T001`）无法对应。服务层在方案返回前统一改写为
+    订单号 + 工序号这一稳定业务主键，保证投标数据、甘特明细、仿真任务与数据库记录使用同一 ID。
+    """
+    return f"{order_id}-S{sequence_no}"
+
+
+def _normalize_task_ids(schedule: ScheduleResultSchema) -> ScheduleResultSchema:
+    """把算法返回的全部任务（含 Pareto 点）改写为统一的 `<order_id>-S<sequence_no>` 任务 ID。"""
+    def _rename(tasks: list[TaskSchema]) -> list[TaskSchema]:
+        return [
+            t.model_copy(update={"task_id": _canonical_task_id(t.order_id, t.sequence_no)})
+            for t in tasks
+        ]
+
+    pareto = [
+        point.model_copy(update={"tasks": _rename(point.tasks)})
+        for point in schedule.pareto_front
+    ]
+    return schedule.model_copy(update={"tasks": _rename(schedule.tasks), "pareto_front": pareto})
+
+
+def _assert_task_time_contract(tasks: list[TaskSchema]) -> None:
+    """强制校验统一时间口径：`end_time == start_time + setup_time + processing_time`。
+
+    C01/C09 直接按 `[start_time, end_time]` 判定设备重叠与故障窗重叠；若该等式不成立，
+    换型段就可能落在校验区间之外而被漏检。因此服务层在返回方案前做一次硬断言。
+    """
+    for task in tasks:
+        if task.start_time is None or task.end_time is None:
+            continue
+        expected_end = task.start_time + task.setup_time + task.processing_time
+        assert abs(task.end_time - expected_end) <= 1e-3, (
+            f"任务 {task.task_id} 时间口径不一致: end_time={task.end_time}, "
+            f"start_time+setup_time+processing_time={expected_end}"
+        )
 
 
 def _load_benchmark_case() -> BenchmarkCaseSchema:
@@ -329,11 +371,18 @@ class RuntimeBridge:
         self,
         orders: list[OrderSchema],
         resources: ResourceSnapshotSchema,
-        limit: int = 12,
+        limit: int | None = None,
     ) -> list[TaskSchema]:
-        """从待排订单与工艺路线中抽取代表性前置工序列表，供成员 C 合同网广播 CFP/PROPOSE 协商。
+        """构造与解码器完全一致的“全部待排工序”任务视图，供合同网 CFP/PROPOSE 招标。
 
-        【作用】让 `negotiate_and_optimize` 能基于真实订单工序开展设备竞标与日志留痕，控制消息量同时保证真实可追溯。
+        【修复要点】
+        1. 覆盖每个订单的全部工艺工序（不再只取首道工序，也不再截断为 12 条探针）；
+        2. 任务 ID 统一为 `<order_id>-S<sequence_no>`，与返回方案、甘特明细和仿真任务 ID 一致；
+        3. `start_time` 为含换型的总起点，`end_time = start_time + setup_time + processing_time`（规范 §5.4）。
+
+        :param orders: 参与本轮排产的订单集合。
+        :param resources: 当前资源快照（提供工艺路线、机台单件工时与当前仿真时刻）。
+        :param limit: 兼容旧调用的可选截断上限；默认 `None` 表示覆盖全部待排任务。
         """
         route_map: dict[str, list[ProcessStepSchema]] = defaultdict(list)
         for step in resources.process_routes:
@@ -346,23 +395,33 @@ class RuntimeBridge:
             steps = route_map.get(order.product_type, [])
             if not steps:
                 continue
-            step = steps[0]
-            probes.append(
-                TaskSchema(
-                    task_id=f"{order.order_id}-S{step.sequence_no}",
-                    order_id=order.order_id,
-                    product_type=order.product_type,
-                    process_id=step.process_id,
-                    sequence_no=step.sequence_no,
-                    setup_time=0.0,
-                    processing_time=round(order.quantity * 2.5, 2),
-                    start_time=order.release_time,
-                    end_time=round(order.release_time + order.quantity * 2.5, 2),
-                    status=TaskStatus.WAITING,
+            start_time = round(max(resources.current_time, order.release_time), 4)
+            for step in steps:
+                # 按具备该工序能力的机台取最小单件工时，折算订单批量后的净加工时长。
+                compatible_units = [
+                    m.processing_times[step.process_id]
+                    for m in resources.machines
+                    if step.process_id in m.processing_times
+                ]
+                unit_time = min(compatible_units) if compatible_units else 2.5
+                processing_time = round(unit_time * order.quantity, 2)
+                setup_time = 0.0  # 具体换型时长由设备 Agent 依据机台当前产品态在投标时计算
+                probes.append(
+                    TaskSchema(
+                        task_id=_canonical_task_id(order.order_id, step.sequence_no),
+                        order_id=order.order_id,
+                        product_type=order.product_type,
+                        process_id=step.process_id,
+                        sequence_no=step.sequence_no,
+                        setup_time=setup_time,
+                        processing_time=processing_time,
+                        start_time=start_time,
+                        end_time=round(start_time + setup_time + processing_time, 4),
+                        status=TaskStatus.WAITING,
+                    )
                 )
-            )
-            if len(probes) >= limit:
-                break
+                if limit is not None and len(probes) >= limit:
+                    return probes
         return probes
 
     def ensure_state(self, db: Session) -> SimulationStateSchema:
@@ -569,8 +628,8 @@ class RuntimeBridge:
         elif algorithm == AlgorithmType.HEURISTIC:
             schedule = d_run_heuristic(merged_orders, resources, config=cfg)
         else:
-            # 构造合同网前置招标任务视图，同时在优化器闭包里把完整 orders 与含工艺路线的 resources 传给成员 D
-            probe_tasks = self._build_probe_tasks(merged_orders, resources, limit=12)
+            # 构造覆盖全部待排工序的合同网招标任务视图，使 candidate_bids 与解码器任务一一对应
+            probe_tasks = self._build_probe_tasks(merged_orders, resources)
 
             def _optimizer(orders=None, resources=None, candidate_bids=None, config=None) -> ScheduleResultSchema:
                 """依赖注入适配器：把完整订单集与全量工艺资源快照透传给成员 D 的 optimize。"""
@@ -594,8 +653,11 @@ class RuntimeBridge:
                     msg.model_copy(update={"message_id": self._next_message_id()})
                 )
 
-        # 步骤 3：分配唯一调度版本号并严格断言 C01~C10 硬约束零违约
+        # 步骤 3：统一任务 ID/时间口径，分配唯一调度版本号，并双重校验 C01~C10 硬约束零违约
+        schedule = _normalize_task_ids(schedule)
+        _assert_task_time_contract(schedule.tasks)
         schedule = schedule.model_copy(update={"schedule_id": self._next_schedule_id()})
+        assert_schedule_valid(schedule, resources, merged_orders)
         assert schedule.assert_passed and len(schedule.violations) == 0, (
             f"调度方案违反硬约束: {[v.detail for v in schedule.violations]}"
         )
@@ -695,17 +757,15 @@ class RuntimeBridge:
             config={"seed": 42, "material_adjustments": prior_adjustments},
         )
 
-        # 步骤 5：为重调度方案赋予全局唯一编号、确认硬约束断言通过并补全真实总墙钟耗时
+        # 步骤 5：统一任务 ID/时间口径、赋予全局唯一编号并补全真实总墙钟耗时
         reschedule_seconds = round(time.perf_counter() - t_start, 4)
-        after_schedule = comparison.after_schedule.model_copy(
+        after_schedule = _normalize_task_ids(comparison.after_schedule).model_copy(
             update={
                 "schedule_id": self._next_schedule_id(),
                 "runtime_seconds": reschedule_seconds,
             }
         )
-        assert after_schedule.assert_passed and len(after_schedule.violations) == 0, (
-            f"重调度方案违反硬约束: {[v.detail for v in after_schedule.violations]}"
-        )
+        _assert_task_time_contract(after_schedule.tasks)
 
         # 步骤 6：正式把扰动带来的永久性状态变动写入 SQLite，并更新内存物料历史账本
         if parsed_new_order is not None:
@@ -738,21 +798,39 @@ class RuntimeBridge:
                 )
                 ResourceRepository.add_material_arrival(db, parsed_shortage.material_id, arr)
 
-        # 步骤 7：持久化重调度方案、更新事件状态为 PROCESSED，并重建同步 SimPy 仿真实例
+        # 步骤 7：加载扰动后的最新订单/资源，强制断言重调度方案合法后落库并重建 SimPy 实例
+        latest_orders = OrderRepository.list_all(db)
+        latest_resources = ResourceRepository.load_resource_snapshot(db, current_time=self.simulation_time)
+        assert_schedule_valid(after_schedule, latest_resources, latest_orders)
+        assert after_schedule.assert_passed and len(after_schedule.violations) == 0, (
+            f"重调度方案违反硬约束: {[v.detail for v in after_schedule.violations]}"
+        )
         ScheduleRepository.save_schedule(db, after_schedule)
         event.status = EventStatus.PROCESSED
         AgentEventRepository.save_event(db, event, reschedule_seconds=reschedule_seconds)
 
-        latest_orders = OrderRepository.list_all(db)
-        latest_resources = ResourceRepository.load_resource_snapshot(db, current_time=self.simulation_time)
         self.latest_schedule = after_schedule
         self._rebuild_sim_with_schedule(latest_orders, latest_resources, after_schedule, self.simulation_time)
+
+        # 统一任务 ID 后，按 (order_id, sequence_no) 重新生成受影响任务清单，避免 Txxx 旧编号错位。
+        before_by_step = {(t.order_id, t.sequence_no): t for t in before_schedule.tasks}
+        after_by_step = {(t.order_id, t.sequence_no): t for t in after_schedule.tasks}
+        affected: list[str] = []
+        for key, new_task in after_by_step.items():
+            old_task = before_by_step.get(key)
+            if old_task is None or (
+                old_task.machine_id, old_task.start_time, old_task.end_time
+            ) != (new_task.machine_id, new_task.start_time, new_task.end_time):
+                affected.append(new_task.task_id)
+        for key in set(before_by_step) - set(after_by_step):
+            affected.append(_canonical_task_id(*key))
 
         return comparison.model_copy(
             update={
                 "event": event,
                 "after_schedule": after_schedule,
                 "reschedule_seconds": reschedule_seconds,
+                "affected_task_ids": sorted(set(affected)),
             }
         )
 

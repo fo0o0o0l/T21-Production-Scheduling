@@ -232,7 +232,7 @@ def test_member_c_routes_and_all_routers_mounted(api_client: TestClient) -> None
     run_resp = api_client.post("/api/v1/scheduling/run", json={"algorithm": "GA_CONTRACT_NET", "seed": 42})
     assert run_resp.status_code == 200
 
-    msg_resp = api_client.get("/api/v1/agents/messages")
+    msg_resp = api_client.get("/api/v1/agents/messages", params={"limit": 1000})
     assert msg_resp.status_code == 200
     messages = msg_resp.json()["data"]
     msg_types = {m["message_type"] for m in messages}

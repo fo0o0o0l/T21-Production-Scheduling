@@ -22,16 +22,19 @@ from app.schemas.worker import WorkerSchema
 class TaskSchema(BaseModel):
     """单道工序生产任务（甘特图上的每一个色块对应一条 `TaskSchema`）。
 
-    【时间口径重点 — 避免搞混甘特图起点（C04 换模逻辑）】
-    - 若某任务存在 `setup_time > 0`，则设备在 `[start_time - setup_time, start_time]` 进行换模准备，
-      在 `[start_time, end_time]` 进行实际工件加工（`end_time - start_time == processing_time`）；
-    - 因此某台设备的总忙碌区间是 `[start_time - setup_time, end_time]`，判定机器重叠（C02）与停机避让（C08）时都必须把 `setup_time` 算在前面！
+    【统一时间口径（规范 §5.4，全系统唯一口径）】
+    - `start_time` 是**含换型**的总起点：设备从 `start_time` 起先执行 `setup_time` 分钟换型，
+      随后执行 `processing_time` 分钟净加工；
+    - 因此恒有 `end_time = start_time + setup_time + processing_time`，
+      设备/人员的总忙碌区间就是 `[start_time, end_time]`；
+    - C01（设备无重叠）、C06（人员不冲突）、C09（故障窗禁排）必须直接使用该完整区间，
+      不得再额外把 `setup_time` 前移到 `start_time` 之前，否则会漏检换型段与停机窗/相邻任务的重叠。
     """
 
     model_config = ConfigDict(from_attributes=True)
 
-    # 任务全局唯一编号（常规为 <order_id>-S<seq>，如 O001-S1）
-    task_id: str = Field(..., min_length=1, description="任务 ID，如 T001")
+    # 任务全局唯一编号（全系统统一为 <order_id>-S<sequence_no>，如 O001-S1）
+    task_id: str = Field(..., min_length=1, description="任务 ID，统一为 <order_id>-S<sequence_no>，如 O001-S1")
     # 所属订单 ID
     order_id: str = Field(..., min_length=1, description="所属订单 ID")
     # 所属产品型号
@@ -45,13 +48,13 @@ class TaskSchema(BaseModel):
     # 分派的操作工人 ID 列表
     worker_ids: list[str] = Field(default_factory=list, description="分配人员 ID 列表")
     # 上机前的序列相关换模时间（仿真分钟）
-    setup_time: float = Field(default=0.0, ge=0.0, description="换型耗时（仿真分钟）")
+    setup_time: float = Field(default=0.0, ge=0.0, description="换型耗时（仿真分钟，计入 start_time 起始的总区间）")
     # 净加工时长（仿真分钟 = 单件工时 × 订单批量）
     processing_time: float = Field(..., gt=0.0, description="加工耗时（仿真分钟）")
-    # 计划/实际开工时刻（仿真分钟，未排程为 None）
-    start_time: float | None = Field(default=None, ge=0.0, description="计划/实际开始分钟")
-    # 计划/实际完工时刻（仿真分钟，未排程为 None）
-    end_time: float | None = Field(default=None, ge=0.0, description="计划/实际结束分钟")
+    # 含换型的计划/实际开工时刻（仿真分钟，未排程为 None）
+    start_time: float | None = Field(default=None, ge=0.0, description="含换型的总起点（仿真分钟）")
+    # 含换型的计划/实际完工时刻（仿真分钟，未排程为 None；= start_time + setup_time + processing_time）
+    end_time: float | None = Field(default=None, ge=0.0, description="完工分钟（= start_time + setup_time + processing_time）")
     # 当前任务状态（COMPLETED / RUNNING 在重调度时强制锁定，不可改动）
     status: TaskStatus = Field(default=TaskStatus.WAITING, description="任务状态")
 
