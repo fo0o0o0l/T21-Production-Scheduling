@@ -4,7 +4,8 @@
 【模块定位】
 解码器是遗传算法染色体（工序排列 + 设备选择双段编码）到实际排程方案的桥梁。
 给定一组排好序的订单与产线资源快照，解码器逐工序做三件事：
-1. 选机台：从具备工序能力的设备池中挑综合代价最小的（考虑完工时刻、换模、负载均衡）；
+1. 选机台：从具备工序能力的设备池中挑综合代价最小的（考虑完工时刻、换模、负载均衡、
+   合同网 candidate_bids 投标得分，不可行投标直接重罚排除）；
 2. 派人员：选具备所需技能且时间不冲突的工人；
 3. 定时点：在避开前序完成、订单释放、物料齐套、设备故障窗的前提下做左移插空。
 
@@ -126,6 +127,62 @@ def compute_setup_time(
     return setup_map.get((prev_product, curr_product), default)
 
 
+def _bid_field(bid: Any, name: str, default: Any = None) -> Any:
+    """兼容 BidProposalSchema 对象与 dict 两种投标载荷的字段读取。"""
+    if isinstance(bid, dict):
+        return bid.get(name, default)
+    return getattr(bid, name, default)
+
+
+def _parse_task_step(task_id: str | None) -> tuple[str, int] | None:
+    """把合同网任务号（如 ``O001-S2``）解析为 (order_id, sequence_no)。"""
+    if not task_id or "-S" not in task_id:
+        return None
+    order_id, _, seq_text = task_id.rpartition("-S")
+    if not order_id or not seq_text.isdigit():
+        return None
+    return order_id, int(seq_text)
+
+
+def build_bid_lookup(
+    candidate_bids: dict[str, list[Any]] | None,
+) -> dict[tuple[str, int], dict[str, tuple[float, bool]]]:
+    """把按 task_id 归集的投标列表转换成 ``{(order_id, sequence_no): {machine_id: (score, feasible)}}``。
+
+    合同网由成员 C 发起 CFP/PROPOSE，任务号采用 ``O001-S1`` 口径；解码器内部任务号是 Txxx，
+    因此必须按 (订单, 工序号) 对齐，才能让投标得分真正参与选机。
+    """
+    lookup: dict[tuple[str, int], dict[str, tuple[float, bool]]] = defaultdict(dict)
+    for key, bids in (candidate_bids or {}).items():
+        key_step = _parse_task_step(key)
+        for bid in bids or []:
+            step = _parse_task_step(_bid_field(bid, "task_id")) or key_step
+            machine_id = _bid_field(bid, "machine_id")
+            if step is None or not machine_id:
+                continue
+            score = float(_bid_field(bid, "bid_score", 0.0) or 0.0)
+            feasible = bool(_bid_field(bid, "feasible", True))
+            lookup[step][machine_id] = (score, feasible)
+    return lookup
+
+
+def _estimate_remaining_work(
+    order: OrderSchema,
+    sequence_no: int,
+    steps: list[ProcessStepSchema],
+    machines: list[MachineSchema],
+) -> float:
+    """估算订单从当前工序起的剩余净加工时长（用于交期松弛度计算）。"""
+    total = 0.0
+    for step in steps:
+        if step.sequence_no < sequence_no:
+            continue
+        compatible = [m for m in machines if step.process_id in m.process_ids]
+        unit = min((m.processing_times.get(step.process_id, 2.5) for m in compatible), default=2.5)
+        total += unit * order.quantity
+    return total
+
+
 def decode_sequence(
     ordered_orders: list[OrderSchema],
     resources: ResourceSnapshotSchema,
@@ -135,6 +192,14 @@ def decode_sequence(
     setup_weight: float = 1.0,
     load_weight: float = 0.25,
     material_adjustments: dict[str, list[tuple[float, float]]] | None = None,
+    candidate_bids: dict[str, list[Any]] | None = None,
+    bid_weight: float = 0.5,
+    due_weight: float = 1.0,
+    rank_weight: float = 2.0,
+    batch_weight: float = 0.5,
+    stage_weight: float = 20.0,
+    worker_weight: float = 0.0,
+    repeat_weight: float = 0.0,
 ) -> list[TaskSchema]:
     """核心排程解码器：把订单优先级序列展开为满足全部硬约束的任务表。
 
@@ -151,9 +216,18 @@ def decode_sequence(
     :param setup_weight: 换型代价在选机评分中的权重。
     :param load_weight: 设备负载均衡在选机评分中的权重。
     :param material_adjustments: 可选物料事件时刻调整账本 ``{material_id: [(t, delta)]}``，用于多轮物料短缺重排。
+    :param candidate_bids: 合同网候选投标 ``{task_id: [BidProposalSchema]}``，按 (订单, 工序号) 对齐后参与选机打分。
+    :param bid_weight: 投标得分在选机综合分中的权重（投标分越低越优）。
+    :param due_weight: 交期松弛度在派工优先级中的权重（主目标：按期交付）。
+    :param rank_weight: 染色体排列名次在派工优先级中的权重（GA 的序列搜索空间）。
+    :param batch_weight: 同型号连续加工奖励权重（减少序列相关换型）。
+    :param stage_weight: 工序阶段均衡权重，避免所有订单挤在同一工艺阶段造成上下工段空转。
+    :param worker_weight: 人员负载均衡权重，避免多能工被单一工段长期占用。
+    :param repeat_weight: 连续派同一订单的惩罚权重，抑制 convoy 效应、提高并行度。
     :return: 全部工序任务列表（按排程顺序）。
     """
     setup_map = {(r.from_product, r.to_product): r.setup_time for r in resources.changeover_rules}
+    bid_lookup = build_bid_lookup(candidate_bids)
     route_map: dict[str, list[ProcessStepSchema]] = defaultdict(list)
     for step in resources.process_routes:
         route_map[step.product_type].append(step)
@@ -202,6 +276,19 @@ def decode_sequence(
     for rt in remaining_override or []:
         override_map[(rt.order_id, rt.sequence_no)] = rt
 
+    # 任务号统一按 T + 三位流水生成；重调度时跳过已冻结任务占用的编号，避免 ID 冲突。
+    used_ids = {ft.task_id for ft in fixed_tasks or []}
+    used_ids.update(rt.task_id for rt in remaining_override or [])
+    id_counter = [1]
+
+    def alloc_task_id() -> str:
+        while f"T{id_counter[0]:03d}" in used_ids:
+            id_counter[0] += 1
+        task_id = f"T{id_counter[0]:03d}"
+        used_ids.add(task_id)
+        id_counter[0] += 1
+        return task_id
+
     # 步骤 3：分流两种展开策略（共用同一个强约束核 _place_single_task，保证对比公平）。
     if prefer_min_setup:
         order_next_seq: dict[str, int] = {}
@@ -212,7 +299,7 @@ def decode_sequence(
                 order_next_seq[o.order_id] = next_s
         order_rank = {o.order_id: idx for idx, o in enumerate(ordered_orders)}
         last_global_product: str | None = None
-        task_counter = len(scheduled) + 1
+        last_order_id: str | None = None
 
         while order_next_seq:
             ready_candidates: list[tuple[float, OrderSchema, ProcessStepSchema]] = []
@@ -220,23 +307,45 @@ def decode_sequence(
                 o = order_map[o_id]
                 step = next(s for s in route_map[o.product_type] if s.sequence_no == seq)
                 est_prev = order_prev_end.get((o_id, seq - 1), o.release_time)
-                earliest = max(resources.current_time, o.release_time, est_prev)
-                rank_bias = order_rank[o_id] * 4.0
-                same_prod_bonus = -10.0 if last_global_product == o.product_type else 0.0
-                ready_candidates.append((earliest + rank_bias + same_prod_bonus, o, step))
-            ready_candidates.sort(key=lambda x: x[0])
+                ready = max(resources.current_time, o.release_time, est_prev)
+                requirements = [
+                    (req.material_id, req.quantity_per_unit * o.quantity)
+                    for req in step.material_requirements
+                ]
+                mat_ready = find_material_ready_time(ready, requirements, mat_events, base_stocks)
+                remaining = _estimate_remaining_work(
+                    o, seq, route_map[o.product_type], resources.machines
+                )
+                # 交期松弛度（主目标）：预计完工越接近/越过交期，越优先派工。
+                slack = o.due_time - (max(ready, mat_ready) + remaining)
+                priority_bonus = 12.0 * (o.priority - 1)
+                same_product = last_global_product == o.product_type
+                setup_est = 0.0 if same_product or last_global_product is None else setup_map.get(
+                    (last_global_product, o.product_type), 12.0
+                )
+                key = (
+                    due_weight * (slack - priority_bonus)
+                    + rank_weight * order_rank[o_id]
+                    + batch_weight * setup_est
+                    + stage_weight * (seq - 1)
+                    + repeat_weight * (1.0 if o_id == last_order_id else 0.0)
+                    + 0.15 * ready
+                )
+                ready_candidates.append((key, o, step))
+            ready_candidates.sort(key=lambda x: (x[0], x[1].order_id, x[2].sequence_no))
             _, chosen_order, chosen_step = ready_candidates[0]
             last_global_product = chosen_order.product_type
+            last_order_id = chosen_order.order_id
 
             task = _place_single_task(
                 chosen_order, chosen_step,
                 override_map.get((chosen_order.order_id, chosen_step.sequence_no)),
-                task_counter, resources, machine_map, machine_busy, machine_history,
+                alloc_task_id(), resources, machine_map, machine_busy, machine_history,
                 worker_busy, base_stocks, mat_events, setup_map, order_prev_end,
                 prefer_min_setup=True, setup_weight=setup_weight, load_weight=load_weight,
+                bid_lookup=bid_lookup, bid_weight=bid_weight, worker_weight=worker_weight,
             )
             scheduled.append(task)
-            task_counter += 1
             order_prev_end[(chosen_order.order_id, chosen_step.sequence_no)] = task.end_time or 0.0
             steps = route_map[chosen_order.product_type]
             next_s = next(
@@ -255,16 +364,15 @@ def decode_sequence(
                 if (o.order_id, step.sequence_no) in fixed_keys:
                     continue
                 pending_items.append((o, step))
-        task_counter = len(scheduled) + 1
         for o, step in pending_items:
             task = _place_single_task(
                 o, step, override_map.get((o.order_id, step.sequence_no)),
-                task_counter, resources, machine_map, machine_busy, machine_history,
+                alloc_task_id(), resources, machine_map, machine_busy, machine_history,
                 worker_busy, base_stocks, mat_events, setup_map, order_prev_end,
                 prefer_min_setup=False, setup_weight=0.0, load_weight=0.0,
+                bid_lookup=bid_lookup, bid_weight=0.0, worker_weight=0.0,
             )
             scheduled.append(task)
-            task_counter += 1
             order_prev_end[(o.order_id, step.sequence_no)] = task.end_time or 0.0
 
     return scheduled
@@ -274,7 +382,7 @@ def _place_single_task(
     order: OrderSchema,
     step: ProcessStepSchema,
     override_task: TaskSchema | None,
-    task_counter: int,
+    task_id: str,
     resources: ResourceSnapshotSchema,
     machine_map: dict[str, MachineSchema],
     machine_busy: dict[str, list[tuple[float, float]]],
@@ -288,13 +396,17 @@ def _place_single_task(
     prefer_min_setup: bool,
     setup_weight: float,
     load_weight: float,
+    bid_lookup: dict[tuple[str, int], dict[str, tuple[float, bool]]] | None = None,
+    bid_weight: float = 0.0,
+    worker_weight: float = 0.05,
 ) -> TaskSchema:
     """单工序排程决策核心：选机台、派工人、定时点三合一（合同网单次中标的等价物）。
 
     【设备与人员协同选优】遍历"每个兼容设备 × 每名持证工人"的组合，对每组独立计算：
     物料齐套时刻 -> 机台左移插空起点 -> 工人左移插空起点，取三者最大值作为该组合的真实开工时刻；
-    再按评价函数（早完工 + 少换模 + 均衡负载）打分，选全局最优组合。这样保证不会因固定
-    取前几名工人而错失更早开工的组合，最大化产线并行度与按期交付率。
+    再按评价函数（早完工 + 少换模 + 均衡负载 + 合同网投标得分）打分，选全局最优组合。
+    合同网投标按 (order_id, sequence_no) 对齐，投标分相对同工序最优标书归一化后参与打分，
+    不可行投标（设备拒绝承接）会被施加极大惩罚，从源头避免选中不具承接能力的机台。
     """
     requirements = [(req.material_id, req.quantity_per_unit * order.quantity) for req in step.material_requirements]
     earliest_base = max(
@@ -314,6 +426,14 @@ def _place_single_task(
         skill_workers = list(resources.workers)
     need_workers = max(1, step.required_workers)
 
+    # 物料齐套时刻只依赖订单与账本，与具体机台无关，先算一次。
+    mat_ready = find_material_ready_time(earliest_base, requirements, mat_events, base_stocks)
+    bid_entries = (bid_lookup or {}).get((order.order_id, step.sequence_no), {})
+    best_bid = min(
+        (score for score, feasible in bid_entries.values() if feasible),
+        default=0.0,
+    )
+
     for m in compatible:
         unit = m.processing_times.get(step.process_id, 2.5)
         proc_time = override_task.processing_time if override_task is not None else round(unit * order.quantity, 2)
@@ -322,8 +442,6 @@ def _place_single_task(
         setup = compute_setup_time(prev_product, order.product_type, setup_map)
         total = setup + proc_time
 
-        # 物料齐套时刻只依赖订单与账本，与具体机台无关，先算一次。
-        mat_ready = find_material_ready_time(earliest_base, requirements, mat_events, base_stocks)
         # 枚举持证工人组合（按空闲时刻排序，取前若干名即可覆盖最优解）。
         ranked_workers = sorted(skill_workers, key=lambda w: find_free_slot(mat_ready, total, worker_busy[w.worker_id]))
         m_load = sum(e - s for s, e in machine_busy[m.machine_id])
@@ -352,7 +470,19 @@ def _place_single_task(
             if not prefer_min_setup:
                 score = start + 0.01 * compatible.index(m)
             else:
-                score = start + setup_weight * setup + load_weight * m_load
+                bid_penalty = 0.0
+                bid = bid_entries.get(m.machine_id)
+                if bid is not None:
+                    bid_score, bid_feasible = bid
+                    bid_penalty = (max(0.0, bid_score - best_bid) if bid_feasible else 1e6)
+                w_load = sum(e - s for s, e in worker_busy[w.worker_id])
+                score = (
+                    start
+                    + setup_weight * setup
+                    + load_weight * m_load
+                    + worker_weight * w_load
+                    + bid_weight * bid_penalty
+                )
             if best_choice is None or score < best_choice[0]:
                 best_choice = (score, m, picked, setup, proc_time, start, end)
 
@@ -367,9 +497,9 @@ def _place_single_task(
     for mat_id, need_qty in requirements:
         mat_events[mat_id].append((s_time, -need_qty))
 
-    task_id = override_task.task_id if override_task is not None else f"T{task_counter:03d}"
+    final_task_id = override_task.task_id if override_task is not None else task_id
     return TaskSchema(
-        task_id=task_id,
+        task_id=final_task_id,
         order_id=order.order_id,
         product_type=order.product_type,
         process_id=step.process_id,
