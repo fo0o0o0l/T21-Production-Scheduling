@@ -56,6 +56,45 @@
       </div>
     </div>
 
+    <!-- 重调度前/后双甘特图并排对比：左侧按 before_schedule_id 回溯旧方案，右侧展示重调度新方案 -->
+    <div class="t21-card" style="margin: 16px 0">
+      <div class="t21-section-title">
+        <span>重调度前后甘特图对比</span>
+        <span style="font-size: 12px; font-weight: 400; color: #64748b">
+          红色虚线：扰动时刻 | 红色边框：受影响/变动任务
+        </span>
+      </div>
+      <div class="diff-gantt-grid">
+        <div class="diff-gantt-column">
+          <div class="diff-gantt-title">
+            重调度前 · 方案 {{ comparison.before_schedule_id }}
+          </div>
+          <el-empty v-if="beforeLoading" description="正在加载旧方案…" :image-size="60" />
+          <el-empty v-else-if="beforeError" :description="beforeError" :image-size="60" />
+          <el-empty v-else-if="!beforeTasks.length" description="旧方案暂无任务数据" :image-size="60" />
+          <GanttChart
+            v-else
+            :tasks="beforeTasks"
+            :disturbance-time="disturbanceTime"
+            :height="300"
+          />
+        </div>
+        <div class="diff-gantt-column">
+          <div class="diff-gantt-title">
+            重调度后 · 方案 {{ comparison.after_schedule?.schedule_id || '-' }}
+          </div>
+          <el-empty v-if="!afterTasks.length" description="新方案暂无任务数据" :image-size="60" />
+          <GanttChart
+            v-else
+            :tasks="afterTasks"
+            :affected-task-ids="comparison.affected_task_ids"
+            :disturbance-time="disturbanceTime"
+            :height="300"
+          />
+        </div>
+      </div>
+    </div>
+
     <!-- 受扰动重排的任务明细对比表 -->
     <el-table :data="affectedTasks" size="small" border max-height="220">
       <el-table-column prop="task_id" label="变动任务 ID" width="110" />
@@ -78,12 +117,56 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
+import GanttChart from '@/components/GanttChart.vue'
+import { t21Api } from '@/api/t21Api'
 import { formatProcess, formatTaskStatus } from '@/utils/labels'
 
 const props = defineProps({
   comparison: { type: Object, default: null }
 })
+
+// 通过 before_schedule_id 回溯拉取的旧方案完整结果；供左侧甘特图渲染
+const beforeSchedule = ref(null)
+const beforeLoading = ref(false)
+const beforeError = ref('')
+
+// 扰动爆发时刻，作为两张甘特图共同的红色竖向参照线
+const disturbanceTime = computed(() => props.comparison?.event?.event_time ?? null)
+
+// 左侧旧方案任务列表
+const beforeTasks = computed(() => beforeSchedule.value?.tasks || [])
+
+// 右侧新方案任务列表
+const afterTasks = computed(() => props.comparison?.after_schedule?.tasks || [])
+
+// 监听对比报告中旧方案编号变化，按 before_schedule_id 拉取旧方案；供双甘特图对比展示
+watch(
+  () => props.comparison?.before_schedule_id,
+  async (scheduleId) => {
+    beforeSchedule.value = null
+    beforeError.value = ''
+    beforeLoading.value = false
+    if (!scheduleId) return
+    beforeLoading.value = true
+    try {
+      const detail = await t21Api.getScheduleDetail(scheduleId)
+      // 防止快速连续注入扰动时旧请求后返回覆盖最新对比结果
+      if (props.comparison?.before_schedule_id === scheduleId) {
+        beforeSchedule.value = detail
+      }
+    } catch (err) {
+      if (props.comparison?.before_schedule_id === scheduleId) {
+        beforeError.value = err.message || '旧方案加载失败'
+      }
+    } finally {
+      if (props.comparison?.before_schedule_id === scheduleId) {
+        beforeLoading.value = false
+      }
+    }
+  },
+  { immediate: true }
+)
 
 // 将后端事件枚举映射为中文标签；供面板标题展示
 const eventLabel = computed(() => {
@@ -117,6 +200,34 @@ function diffClass(val, higherBetter) {
 </script>
 
 <style scoped>
+/* 前后两张甘特图并排布局；窄屏自动降为单列，避免图表被挤压变形 */
+.diff-gantt-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.diff-gantt-column {
+  min-width: 0;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 10px;
+  background: #f8fafc;
+}
+
+.diff-gantt-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #334155;
+  margin-bottom: 8px;
+}
+
+@media (max-width: 1100px) {
+  .diff-gantt-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .diff-good {
   font-size: 12px;
   color: #059669;
