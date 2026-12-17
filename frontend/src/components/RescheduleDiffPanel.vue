@@ -61,7 +61,7 @@
       <div class="t21-section-title">
         <span>重调度前后甘特图对比</span>
         <span style="font-size: 12px; font-weight: 400; color: #64748b">
-          红色虚线：扰动时刻 | 红色边框：受影响/变动任务
+          红色虚线：扰动时刻 | 红色边框高亮：受影响/变动任务（未变动任务已半透明淡化）
         </span>
       </div>
       <div class="diff-gantt-grid">
@@ -81,13 +81,16 @@
         </div>
         <div class="diff-gantt-column">
           <div class="diff-gantt-title">
-            重调度后 · 方案 {{ comparison.after_schedule?.schedule_id || '-' }}
+            重调度后（当前生效） · 方案 {{ comparison.after_schedule?.schedule_id || '-' }}
           </div>
           <el-empty v-if="!afterTasks.length" description="新方案暂无任务数据" :image-size="60" />
           <GanttChart
             v-else
             :tasks="afterTasks"
+            :machines="machines"
             :affected-task-ids="comparison.affected_task_ids"
+            :dim-unaffected="true"
+            :current-time="currentTime"
             :disturbance-time="disturbanceTime"
             :height="300"
           />
@@ -123,7 +126,9 @@ import { t21Api } from '@/api/t21Api'
 import { formatProcess, formatTaskStatus } from '@/utils/labels'
 
 const props = defineProps({
-  comparison: { type: Object, default: null }
+  comparison: { type: Object, default: null },
+  machines: { type: Array, default: () => [] },
+  currentTime: { type: Number, default: null }
 })
 
 // 通过 before_schedule_id 回溯拉取的旧方案完整结果；供左侧甘特图渲染

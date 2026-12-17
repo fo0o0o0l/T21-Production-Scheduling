@@ -15,6 +15,7 @@ const props = defineProps({
   tasks: { type: Array, default: () => [] },
   machines: { type: Array, default: () => [] },
   affectedTaskIds: { type: Array, default: () => [] },
+  dimUnaffected: { type: Boolean, default: false },
   disturbanceTime: { type: Number, default: null },
   currentTime: { type: Number, default: null },
   height: { type: Number, default: 360 }
@@ -182,13 +183,14 @@ function renderChart() {
           const baseColor = productColors[ptype] || '#475569'
           const totalWidth = Math.max(3, endPt[0] - startPt[0])
           const setupWidth = Math.max(0, procStartPt[0] - startPt[0])
+          const muted = props.dimUnaffected && affectedSet.size > 0 && !isAffected
 
           const children = []
           if (setupWidth > 1) {
             children.push({
               type: 'rect',
               shape: { x: startPt[0], y, width: setupWidth, height: barHeight, r: [3, 0, 0, 3] },
-              style: { fill: '#f59e0b', opacity: 0.55 }
+              style: { fill: '#f59e0b', opacity: muted ? 0.25 : 0.55 }
             })
           }
           children.push({
@@ -202,8 +204,9 @@ function renderChart() {
             },
             style: {
               fill: baseColor,
+              opacity: muted ? 0.35 : 1,
               stroke: isAffected ? '#dc2626' : '#ffffff',
-              lineWidth: isAffected ? 2.2 : 1
+              lineWidth: isAffected ? 2.4 : 1
             }
           })
           if (totalWidth > 42) {
@@ -216,6 +219,7 @@ function renderChart() {
                 textAlign: 'center',
                 textVerticalAlign: 'middle',
                 fill: '#ffffff',
+                opacity: muted ? 0.55 : 1,
                 fontSize: 10,
                 fontWeight: 600
               }
@@ -248,7 +252,7 @@ onBeforeUnmount(() => {
 
 // 监听外部传入的任务、设备故障窗、扰动及仿真时钟变更，实时重绘
 watch(
-  () => [props.tasks, props.machines, props.affectedTaskIds, props.disturbanceTime, props.currentTime],
+  () => [props.tasks, props.machines, props.affectedTaskIds, props.dimUnaffected, props.disturbanceTime, props.currentTime],
   renderChart,
   { deep: true }
 )

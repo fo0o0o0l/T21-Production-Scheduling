@@ -36,8 +36,8 @@ export const t21Api = {
   /** 查询历史扰动事件列表；给 systemStore.fetchEvents 调用。 */
   listEvents: (params) => http.get('/events', { params }),
 
-  /** 批量运行 FIFO vs GA 对照实验；给 systemStore.runExperiments 调用。 */
-  runExperiments: (payload = { seed: 42 }) => http.post('/experiments/run', payload),
+  /** 批量运行 FIFO vs GA 对照实验（放宽至 120s 适配多代进化耗时）；给 systemStore.runExperiments 调用。 */
+  runExperiments: (payload = { seed: 42 }) => http.post('/experiments/run', payload, { timeout: 120000 }),
   /** 查询持久化实验汇总明细；给 systemStore.fetchExperiments 调用。 */
   getExperimentResults: (params) => http.get('/experiments/results', { params }),
 

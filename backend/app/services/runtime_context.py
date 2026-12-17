@@ -48,7 +48,7 @@ from app.database.repositories import (
     ResourceRepository,
     ScheduleRepository,
 )
-from app.experiments import run_batch as d_run_batch
+from app.experiments import DEFAULT_SCENARIOS, run_batch as d_run_batch
 from app.models import (
     AgentMessageModel,
     ChangeoverRuleModel,
@@ -942,25 +942,40 @@ class RuntimeBridge:
         """委托成员 D 批量对照实验引擎 `experiments.run_batch` 执行同种子 FIFO vs GA 实验并持久化。
 
         【调用方】`ExperimentService.run_experiments`。
+        【防脏数据设计】
+        - 使用当前数据库订单与无故障干净资源快照的离线副本跑批，避免实时故障窗污染对照实验；
+        - 写入新批次前先调用 `ExperimentRepository.clear_all(db)` 清空历史实验记录，防止旧算法残留拉偏均值。
         """
         base_orders = OrderRepository.list_all(db)
         base_resources = ResourceRepository.load_resource_snapshot(db, current_time=0.0)
+        for m in base_resources.machines:
+            m.status = MachineStatus.IDLE
+            m.available_time = 0.0
+            m.current_task_id = None
+            m.unavailable_windows = []
 
-        default_scenarios = [
+        web_default_scenarios = [
             ("EXP001", "baseline", 0),
-            ("EXP002", "baseline", 1),
-            ("EXP003", "new_order", 2),
-            ("EXP004", "machine_failure", 3),
-            ("EXP005", "material_shortage", 4),
+            ("EXP002", "new_order", 1),
+            ("EXP003", "machine_failure", 2),
+            ("EXP004", "material_shortage", 3),
+            ("EXP005", "hybrid", 4),
         ]
+        lookup = {eid: (eid, scen, off) for eid, scen, off in DEFAULT_SCENARIOS}
+        for item in web_default_scenarios:
+            lookup.setdefault(item[0], item)
         if experiment_ids:
-            scenarios = [item for item in default_scenarios if item[0] in experiment_ids] or [
-                (eid, "baseline", idx) for idx, eid in enumerate(experiment_ids)
+            scenarios = [
+                next((item for item in web_default_scenarios if item[0] == eid), None)
+                or lookup.get(eid)
+                or (eid, "baseline", idx)
+                for idx, eid in enumerate(experiment_ids)
             ]
         else:
-            scenarios = default_scenarios
+            scenarios = web_default_scenarios
 
         records = d_run_batch(base_orders, base_resources, seed=seed, scenarios=scenarios)
+        ExperimentRepository.clear_all(db)
         ExperimentRepository.save_records_bulk(db, records)
         return records
 

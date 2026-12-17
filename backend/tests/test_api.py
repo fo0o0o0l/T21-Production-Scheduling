@@ -204,6 +204,12 @@ def test_experiments_run_and_filter(api_client: TestClient) -> None:
     assert res_resp.status_code == 200
     assert len(res_resp.json()["data"]) == 2
 
+    # 再次跑批只选 EXP001 时应覆盖清理前次结果，不保留历史残留
+    rerun_resp = api_client.post("/api/v1/experiments/run", json={"experiment_ids": ["EXP001"], "seed": 42})
+    assert rerun_resp.status_code == 200
+    all_after_rerun = api_client.get("/api/v1/experiments/results").json()["data"]
+    assert len(all_after_rerun) == 2
+
 
 def test_websocket_simulation_stream(api_client: TestClient) -> None:
     with api_client.websocket_connect("/ws/simulation") as ws:
