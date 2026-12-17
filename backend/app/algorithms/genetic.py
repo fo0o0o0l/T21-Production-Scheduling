@@ -195,7 +195,7 @@ def solve(
     crossover_rate: float = 0.9,
     mutation_rate: float = 0.3,
     elite_size: int = 3,
-    local_search_rounds: int = 2,
+    local_search_rounds: int = 0,
 ) -> tuple[list[TaskSchema], ObjectiveValuesSchema, list[ParetoPointSchema]]:
     """执行多代 GA + 合同网协同寻优，返回最优方案任务、KPI 与 Pareto 前沿。
 
@@ -217,6 +217,7 @@ def solve(
     :param crossover_rate: OX 交叉概率。
     :param mutation_rate: 排列/设备基因变异概率。
     :param elite_size: 每代精英保留个数。
+    :param local_search_rounds: 精英局部强化轮数（0 表示关闭；批量实验建议 2）。
     :return: (最优任务列表, 最优 KPI, Pareto 点列表)。
     """
     if algorithm == AlgorithmType.FIFO:

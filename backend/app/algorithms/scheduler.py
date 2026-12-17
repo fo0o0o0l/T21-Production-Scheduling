@@ -202,6 +202,7 @@ def optimize(
         crossover_rate=float(cfg.get("crossover_rate", 0.9)),
         mutation_rate=float(cfg.get("mutation_rate", 0.3)),
         elite_size=int(cfg.get("elite_size", 3)),
+        local_search_rounds=int(cfg.get("local_search_rounds", 0)),
     )
     return _build_result(
         tasks, list(orders), resources, algo,

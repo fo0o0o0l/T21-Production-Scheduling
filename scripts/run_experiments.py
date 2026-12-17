@@ -51,8 +51,8 @@ def algorithm_label(value: str) -> str:
 def main() -> None:
     """加载基准算例 -> 跑 24 组批量实验 -> 落盘原始 JSON / summary.csv / 图表。"""
     parser = argparse.ArgumentParser(description="T21 FIFO vs GA 批量对照实验")
-    parser.add_argument("--population-size", type=int, default=60, help="GA 种群规模（默认 60）")
-    parser.add_argument("--generations", type=int, default=45, help="GA 进化代数（默认 45）")
+    parser.add_argument("--population-size", type=int, default=55, help="GA 种群规模（默认 55）")
+    parser.add_argument("--generations", type=int, default=40, help="GA 进化代数（默认 40）")
     parser.add_argument("--seed", type=int, default=None, help="覆盖基准算例种子")
     args = parser.parse_args()
 
@@ -69,6 +69,7 @@ def main() -> None:
         ga_config={
             "population_size": args.population_size,
             "generations": args.generations,
+            "local_search_rounds": 2,
         },
     )
 
