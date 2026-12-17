@@ -10,9 +10,10 @@
 from __future__ import annotations
 
 from sqlalchemy.orm import Session
+from app.algorithms import assert_schedule_valid
 from app.core.constants import AlgorithmType
 from app.core.exceptions import NotFoundError
-from app.database.repositories import ScheduleRepository
+from app.database.repositories import OrderRepository, ResourceRepository, ScheduleRepository
 from app.schemas import ParetoPointSchema, ScheduleResultSchema
 from app.services.runtime_context import runtime_bridge
 
@@ -29,14 +30,22 @@ class SchedulingService:
     ) -> ScheduleResultSchema:
         """按指定算法协同合同网与优化求解器产出可行调度方案，验证 C01~C10 断言后落库。
 
+        【发布前门禁】委托运行时中枢求解后，在服务层返回前再次调用 `assert_schedule_valid()`
+        对最终方案做独立复检；运行时中枢内部保留的 `assert_passed` 断言作为第二道门禁。
+
         【调用方】`POST /api/v1/scheduling/run`。
         """
-        return runtime_bridge.run_schedule(
+        schedule = runtime_bridge.run_schedule(
             db,
             algorithm=algorithm,
             seed=seed,
             apply_to_simulation=apply_to_simulation,
         )
+        resources = ResourceRepository.load_resource_snapshot(
+            db, current_time=runtime_bridge.simulation_time
+        )
+        assert_schedule_valid(schedule, resources, OrderRepository.list_all(db))
+        return schedule
 
     @staticmethod
     def get_latest_schedule(db: Session) -> ScheduleResultSchema | None:

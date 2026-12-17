@@ -18,6 +18,8 @@ from app.services import (
     SimulationService,
     runtime_bridge,
 )
+from app.services import runtime_context as runtime_context_module
+from app.services import scheduling_service as scheduling_service_module
 from init_database import seed_benchmark_data
 
 
@@ -69,3 +71,74 @@ def test_services_layer_end_to_end_without_http(db_session, benchmark_case: Benc
     assert clean_state.tasks == []
     assert EventService.list_events(db_session) == []
     assert ExperimentService.list_results(db_session) == []
+
+
+def test_task_time_contract_and_bid_coverage(
+    db_session,
+    benchmark_case: BenchmarkCaseSchema,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """校验统一时间口径、统一任务 ID，以及合同网 candidate_bids 覆盖全部待排任务。"""
+    seed_benchmark_data(db_session, benchmark_case)
+    runtime_bridge._schedule_seq = 0
+    runtime_bridge._event_seq = 0
+    runtime_bridge._msg_seq = 0
+    runtime_bridge.reset(db_session)
+
+    captured: dict = {}
+    real_optimize = runtime_context_module.d_optimize
+
+    def _spy_optimize(*args, **kwargs):
+        captured["candidate_bids"] = kwargs.get("candidate_bids")
+        return real_optimize(*args, **kwargs)
+
+    monkeypatch.setattr(runtime_context_module, "d_optimize", _spy_optimize)
+
+    schedule = SchedulingService.run_schedule(
+        db_session, algorithm=AlgorithmType.GA_CONTRACT_NET, seed=42
+    )
+
+    expected_task_count = sum(
+        1
+        for step in benchmark_case.resources.process_routes
+        for order in benchmark_case.orders
+        if step.product_type == order.product_type
+    )
+    assert len(schedule.tasks) == expected_task_count
+    for task in schedule.tasks:
+        assert task.task_id == f"{task.order_id}-S{task.sequence_no}"
+        assert task.start_time is not None and task.end_time is not None
+        assert task.end_time == pytest.approx(
+            task.start_time + task.setup_time + task.processing_time, abs=1e-3
+        )
+
+    candidate_bids = captured["candidate_bids"]
+    assert set(candidate_bids) == {task.task_id for task in schedule.tasks}
+    assert all(bids for bids in candidate_bids.values())
+
+
+def test_service_layer_assert_schedule_valid_gate(
+    db_session,
+    benchmark_case: BenchmarkCaseSchema,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """校验服务层在返回方案前确实调用 assert_schedule_valid()（独立复检门禁）。"""
+    seed_benchmark_data(db_session, benchmark_case)
+    runtime_bridge._schedule_seq = 0
+    runtime_bridge._event_seq = 0
+    runtime_bridge._msg_seq = 0
+    runtime_bridge.reset(db_session)
+
+    calls: list[str] = []
+    real_assert = scheduling_service_module.assert_schedule_valid
+
+    def _spy_assert(schedule, resources, orders=None):
+        calls.append(schedule.schedule_id)
+        return real_assert(schedule, resources, orders)
+
+    monkeypatch.setattr(scheduling_service_module, "assert_schedule_valid", _spy_assert)
+
+    schedule = SchedulingService.run_schedule(
+        db_session, algorithm=AlgorithmType.FIFO, seed=42
+    )
+    assert calls == [schedule.schedule_id]
