@@ -39,6 +39,7 @@ from app.core.constants import (
     AGENT_SCHEDULER_ID,
     MessageType,
     make_device_agent_id,
+    make_order_agent_id,
 )
 from app.schemas import (
     AgentContextSchema,
@@ -195,14 +196,75 @@ def negotiate_and_optimize(
     """
     grouped = build_agents_from_state(state)
     device_agents: list[DeviceAgent] = grouped["DEVICE"]
+    material_agent: MaterialAgent = grouped["MATERIAL"][0]
     scheduler: object = grouped["SCHEDULER"][0]
     bus: MessageBus = getattr(scheduler, "bus", MessageBus())
 
     machine_by_id = {d.machine_id: d.machine for d in device_agents}
+    order_by_id = {o.order_id: o for o in state.orders}
     workers: list[WorkerSchema] = list(state.workers)
     setup_map = getattr(state, "_setup_map", None)
+    resources = getattr(state, "_resources_snapshot", None)
+    route_map = (
+        {(r.product_type, r.sequence_no): r for r in resources.process_routes}
+        if resources is not None and getattr(resources, "process_routes", None)
+        else {}
+    )
 
-    # 步骤 1~3：广播 CFP 并收集 PROPOSE 候选标书。
+    # 步骤 1~2：OrderAgent 提交订单工序需求 -> MaterialAgent 核查库存与在途补货齐套情况。
+    seen_orders: dict[str, list[TaskSchema]] = {}
+    for t in tasks:
+        seen_orders.setdefault(t.order_id, []).append(t)
+
+    for oid, o_tasks in seen_orders.items():
+        first_task = o_tasks[0]
+        order = order_by_id.get(oid)
+        bus.send(
+            AgentMessageSchema(
+                message_id=AUTO_MESSAGE_ID,
+                sender=make_order_agent_id(oid),
+                receiver=AGENT_SCHEDULER_ID,
+                message_type=MessageType.INFORM,
+                task_id=first_task.task_id,
+                payload={
+                    "stage": "ORDER_REQUEST",
+                    "order_id": oid,
+                    "product_type": order.product_type if order else first_task.product_type,
+                    "quantity": order.quantity if order else 1,
+                    "due_time": order.due_time if order else None,
+                    "priority": order.priority if order else 1,
+                    "step_count": len(o_tasks),
+                },
+                simulation_time=state.simulation_time,
+            )
+        )
+        reqs: list[MaterialRequirementSchema] = []
+        for t in o_tasks:
+            step = route_map.get((t.product_type, t.sequence_no))
+            if step and step.material_requirements:
+                reqs.extend(step.material_requirements)
+        qty = order.quantity if order else 1
+        mat_res = material_agent.check(reqs, qty, now=state.simulation_time)
+        bus.send(
+            AgentMessageSchema(
+                message_id=AUTO_MESSAGE_ID,
+                sender=AGENT_MATERIAL_ID,
+                receiver=AGENT_SCHEDULER_ID,
+                message_type=MessageType.INFORM,
+                task_id=first_task.task_id,
+                payload={
+                    "stage": "MATERIAL_CHECK",
+                    "order_id": oid,
+                    "feasible": mat_res.feasible,
+                    "earliest_available_time": mat_res.earliest_available_time,
+                    "shortages": mat_res.shortage_details,
+                    "material_ids": sorted({r.material_id for r in reqs}),
+                },
+                simulation_time=state.simulation_time,
+            )
+        )
+
+    # 步骤 3：广播 CFP 招标并收集每台兼容设备 Agent 的 PROPOSE 候选标书。
     candidate_bids: dict[str, list[BidProposalSchema]] = {}
     for task in tasks:
         compatible = [d for d in device_agents if d.can_process(task.process_id)]
@@ -234,14 +296,31 @@ def negotiate_and_optimize(
     # 步骤 4：调用注入的全局优化器产出最优方案。
     schedule = _call_optimizer(optimizer_fn, tasks, state, candidate_bids, config)
 
-    # 步骤 5：根据优化结果的设备指派下发 ACCEPT / REJECT（优先按 task_id 匹配，兜底按 (order_id, sequence_no) 对齐 D 生成的 Txxx 编号）。
-    chosen_by_task = {t.task_id: t.machine_id for t in schedule.tasks}
-    chosen_by_step = {(t.order_id, t.sequence_no): t.machine_id for t in schedule.tasks}
+    # 步骤 5：根据优化结果的设备指派下发 ACCEPT / REJECT（优先按 task_id 匹配，兜底按 (order_id, sequence_no) 对齐）。
+    task_by_id = {t.task_id: t for t in schedule.tasks}
+    task_by_step = {(t.order_id, t.sequence_no): t for t in schedule.tasks}
     for task in tasks:
         compatible = [d for d in device_agents if d.can_process(task.process_id)]
-        winner = chosen_by_task.get(task.task_id) or chosen_by_step.get((task.order_id, task.sequence_no))
+        matched = task_by_id.get(task.task_id) or task_by_step.get((task.order_id, task.sequence_no))
+        winner = matched.machine_id if matched is not None else None
         for device in compatible:
-            mtype = MessageType.ACCEPT if device.machine_id == winner else MessageType.REJECT
+            if device.machine_id == winner and matched is not None:
+                mtype = MessageType.ACCEPT
+                award_payload = {
+                    "stage": "TASK_AWARDED",
+                    "machine_id": device.machine_id,
+                    "start_time": matched.start_time,
+                    "end_time": matched.end_time,
+                    "setup_time": matched.setup_time,
+                    "worker_ids": list(matched.worker_ids),
+                }
+            else:
+                mtype = MessageType.REJECT
+                award_payload = {
+                    "stage": "BID_REJECTED",
+                    "machine_id": device.machine_id,
+                    "winner_machine_id": winner,
+                }
             bus.send(
                 AgentMessageSchema(
                     message_id=AUTO_MESSAGE_ID,
@@ -249,7 +328,7 @@ def negotiate_and_optimize(
                     receiver=device.agent_id,
                     message_type=mtype,
                     task_id=task.task_id,
-                    payload={"machine_id": device.machine_id},
+                    payload=award_payload,
                     simulation_time=state.simulation_time,
                 )
             )
@@ -259,7 +338,11 @@ def negotiate_and_optimize(
         sender=AGENT_SCHEDULER_ID,
         receivers=[make_device_agent_id(mid) for mid in machine_by_id],
         message_type=MessageType.INFORM,
-        payload={"schedule_id": schedule.schedule_id, "task_count": len(schedule.tasks)},
+        payload={
+            "stage": "SCHEDULE_DISPATCHED",
+            "schedule_id": schedule.schedule_id,
+            "task_count": len(schedule.tasks),
+        },
         simulation_time=state.simulation_time,
     )
     return schedule, bus.messages()

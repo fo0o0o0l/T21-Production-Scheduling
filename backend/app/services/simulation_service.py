@@ -47,7 +47,7 @@ class SimulationService:
         """
         state = runtime_bridge.ensure_state(db)
         resources = ResourceRepository.load_resource_snapshot(db, current_time=state.simulation_time)
-        db_msgs = AgentEventRepository.list_messages(db, limit=100)
+        db_msgs = AgentEventRepository.list_messages(db, limit=800)
         messages = db_msgs or runtime_bridge.agent_messages
         return {
             "data_mode": runtime_bridge.data_mode,

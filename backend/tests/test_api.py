@@ -418,4 +418,44 @@ def test_package_release_script_produces_clean_archive(tmp_path: Path) -> None:
             assert not entry.endswith((".db", ".pyc", ".zip")), f"意外包含排除文件: {entry}"
 
 
+def test_agent_workflow_four_roles_and_disturbance_alerts(api_client: TestClient) -> None:
+    """回归验证：四类 Agent 完整参与协同工作流且突发故障产生 FAILURE 与重排闭环报文。"""
+    run_resp = api_client.post("/api/v1/scheduling/run", json={"algorithm": "GA_CONTRACT_NET", "seed": 42})
+    assert run_resp.status_code == 200
+
+    overview_before = api_client.get("/api/v1/simulation/overview").json()["data"]
+    msgs = overview_before["agent_messages"]
+    senders = {m["sender"] for m in msgs}
+    stages = {m["payload"].get("stage") for m in msgs}
+
+    assert any(s.startswith("AGENT_ORDER_") for s in senders)
+    assert "AGENT_MATERIAL" in senders
+    assert "AGENT_SCHEDULER" in senders
+    assert any(s.startswith("AGENT_DEVICE_") for s in senders)
+    assert {"ORDER_REQUEST", "MATERIAL_CHECK", "TASK_AWARDED", "SCHEDULE_DISPATCHED"}.issubset(stages)
+
+    accept_msgs = [m for m in msgs if m["message_type"] == "ACCEPT"]
+    assert len(accept_msgs) > 0
+    assert "start_time" in accept_msgs[0]["payload"] and "end_time" in accept_msgs[0]["payload"]
+
+    # 注入设备故障扰动，确认出现 FAILURE 异常告警与 RESCHEDULE_COMPLETE 重调度完成广播
+    evt_resp = api_client.post(
+        "/api/v1/events/inject",
+        json={
+            "event_type": "MACHINE_FAILURE",
+            "event_time": 20.0,
+            "payload": {"machine_id": "M002", "down_start": 20.0, "down_end": 65.0, "reason": "fault"},
+        },
+    )
+    assert evt_resp.status_code == 200
+
+    overview_after = api_client.get("/api/v1/simulation/overview").json()["data"]
+    after_msgs = overview_after["agent_messages"]
+    after_types = {m["message_type"] for m in after_msgs}
+    after_stages = {m["payload"].get("stage") for m in after_msgs}
+    assert "FAILURE" in after_types
+    assert {"DISTURBANCE_ALERT", "RESCHEDULE_COMPLETE"}.issubset(after_stages)
+
+
+
 

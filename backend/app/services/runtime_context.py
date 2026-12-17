@@ -28,12 +28,17 @@ from app.algorithms import (
     run_heuristic as d_run_heuristic,
 )
 from app.core.constants import (
+    AGENT_MATERIAL_ID,
+    AGENT_SCHEDULER_ID,
     AlgorithmType,
     EventStatus,
     EventType,
     MachineStatus,
+    MessageType,
     OrderStatus,
     TaskStatus,
+    make_device_agent_id,
+    make_order_agent_id,
 )
 from app.core.exceptions import BusinessValidationError, NotFoundError
 from app.database.repositories import (
@@ -641,6 +646,13 @@ class RuntimeBridge:
                 )
 
             resources_snapshot = resources
+            # 将完整资源快照与序列换型矩阵挂载到只读 state 上下文，供 MaterialAgent 与 DeviceAgent 精确核查
+            object.__setattr__(state, "_resources_snapshot", resources)
+            object.__setattr__(
+                state,
+                "_setup_map",
+                {(r.from_product, r.to_product): r.setup_time for r in resources.changeover_rules},
+            )
             schedule, raw_logs = negotiate_and_optimize(
                 probe_tasks,
                 state,
@@ -666,7 +678,7 @@ class RuntimeBridge:
         ScheduleRepository.save_schedule(db, schedule)
         if negotiation_logs:
             AgentEventRepository.save_messages_bulk(db, negotiation_logs)
-            self.agent_messages = (self.agent_messages + negotiation_logs)[-300:]
+            self.agent_messages = (self.agent_messages + negotiation_logs)[-800:]
 
         # 步骤 5：下发到 SimPy 离散事件引擎并更新内存基线方案缓存
         if apply_to_simulation:
@@ -824,13 +836,100 @@ class RuntimeBridge:
                 affected.append(new_task.task_id)
         for key in set(before_by_step) - set(after_by_step):
             affected.append(_canonical_task_id(*key))
+        affected_sorted = sorted(set(affected))
+
+        # 步骤 8：补全异常告警与重协商闭环的多智能体通信留痕（设备/物料/订单代理 -> 调度中枢 -> 完成广播）
+        disturbance_msgs: list[AgentMessageSchema] = []
+        primary_task = affected_sorted[0] if affected_sorted else None
+        if parsed_failure is not None:
+            disturbance_msgs.append(
+                AgentMessageSchema(
+                    message_id=self._next_message_id(),
+                    sender=make_device_agent_id(parsed_failure.machine_id),
+                    receiver=AGENT_SCHEDULER_ID,
+                    message_type=MessageType.FAILURE,
+                    task_id=primary_task,
+                    payload={
+                        "stage": "DISTURBANCE_ALERT",
+                        "event_id": event_id,
+                        "event_type": "MACHINE_FAILURE",
+                        "machine_id": parsed_failure.machine_id,
+                        "down_start": parsed_failure.down_start,
+                        "down_end": parsed_failure.down_end,
+                        "reason": parsed_failure.reason,
+                        "affected_count": len(affected_sorted),
+                    },
+                    simulation_time=self.simulation_time,
+                )
+            )
+        elif parsed_shortage is not None:
+            disturbance_msgs.append(
+                AgentMessageSchema(
+                    message_id=self._next_message_id(),
+                    sender=AGENT_MATERIAL_ID,
+                    receiver=AGENT_SCHEDULER_ID,
+                    message_type=MessageType.FAILURE,
+                    task_id=primary_task,
+                    payload={
+                        "stage": "DISTURBANCE_ALERT",
+                        "event_id": event_id,
+                        "event_type": "MATERIAL_SHORTAGE",
+                        "material_id": parsed_shortage.material_id,
+                        "shortage_qty": parsed_shortage.shortage_qty,
+                        "restock_time": parsed_shortage.restock_time,
+                        "restock_qty": parsed_shortage.restock_qty,
+                        "affected_count": len(affected_sorted),
+                    },
+                    simulation_time=self.simulation_time,
+                )
+            )
+        elif parsed_new_order is not None:
+            disturbance_msgs.append(
+                AgentMessageSchema(
+                    message_id=self._next_message_id(),
+                    sender=make_order_agent_id(parsed_new_order.order_id),
+                    receiver=AGENT_SCHEDULER_ID,
+                    message_type=MessageType.INFORM,
+                    task_id=f"{parsed_new_order.order_id}-S1",
+                    payload={
+                        "stage": "URGENT_ORDER_INSERT",
+                        "event_id": event_id,
+                        "event_type": "NEW_ORDER",
+                        "order_id": parsed_new_order.order_id,
+                        "product_type": parsed_new_order.product_type,
+                        "quantity": parsed_new_order.quantity,
+                        "due_time": parsed_new_order.due_time,
+                    },
+                    simulation_time=self.simulation_time,
+                )
+            )
+
+        disturbance_msgs.append(
+            AgentMessageSchema(
+                message_id=self._next_message_id(),
+                sender=AGENT_SCHEDULER_ID,
+                receiver=AGENT_MATERIAL_ID,
+                message_type=MessageType.INFORM,
+                task_id=primary_task,
+                payload={
+                    "stage": "RESCHEDULE_COMPLETE",
+                    "event_id": event_id,
+                    "schedule_id": after_schedule.schedule_id,
+                    "affected_count": len(affected_sorted),
+                    "reschedule_seconds": reschedule_seconds,
+                },
+                simulation_time=self.simulation_time,
+            )
+        )
+        AgentEventRepository.save_messages_bulk(db, disturbance_msgs)
+        self.agent_messages = (self.agent_messages + disturbance_msgs)[-800:]
 
         return comparison.model_copy(
             update={
                 "event": event,
                 "after_schedule": after_schedule,
                 "reschedule_seconds": reschedule_seconds,
-                "affected_task_ids": sorted(set(affected)),
+                "affected_task_ids": affected_sorted,
             }
         )
 

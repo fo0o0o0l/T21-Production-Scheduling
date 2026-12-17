@@ -176,6 +176,24 @@ export function formatMessageContent(msg) {
   if (!msg) return ''
   const p = msg.payload || {}
   const t = msg.message_type
+  const stage = p.stage
+
+  if (stage === 'ORDER_REQUEST') {
+    const due = p.due_time !== undefined && p.due_time !== null ? `，要求第 ${Number(p.due_time).toFixed(1)} 分前交付` : ''
+    return `订单需求提报：产品 ${p.product_type || '-'} 共 ${p.quantity ?? '-'} 件${due}（含 ${p.step_count ?? '-'} 道工序）`
+  }
+  if (stage === 'MATERIAL_CHECK') {
+    const statusText = p.feasible === false ? '存在短缺待补货' : '库存齐套放行'
+    const mats = (p.material_ids || []).length ? `涉及物料 ${(p.material_ids || []).join('、')}，` : ''
+    return `物料齐套核查：${mats}${statusText}，最早齐套时刻第 ${Number(p.earliest_available_time || 0).toFixed(1)} 分`
+  }
+  if (stage === 'URGENT_ORDER_INSERT') {
+    return `紧急插单上报：新单 ${p.order_id || ''}（产品 ${p.product_type || '-'} × ${p.quantity ?? '-'} 件，交期 ${Number(p.due_time || 0).toFixed(1)} 分），请求立即重排`
+  }
+  if (stage === 'RESCHEDULE_COMPLETE') {
+    return `重调度闭环完成：新方案 ${p.schedule_id || ''} 已下发（调整 ${p.affected_count ?? 0} 道工序，耗时 ${p.reschedule_seconds ?? '-'} s）`
+  }
+
   if (t === 'CFP') {
     const prod = p.product_type ? `产品 ${p.product_type} ` : ''
     const proc = p.process_id ? `${formatProcess(p.process_id)}(${p.process_id})` : '当前工序'
@@ -197,19 +215,26 @@ export function formatMessageContent(msg) {
   }
   if (t === 'ACCEPT') {
     const mid = p.machine_id ? `${p.machine_id} 设备` : '该设备'
+    const workers = (p.worker_ids || []).length ? `，操作员 ${(p.worker_ids || []).join('、')}` : ''
     if (p.start_time !== undefined && p.end_time !== undefined) {
-      return `中标确认：指派 ${mid} 于第 ${p.start_time}~${p.end_time} 分执行本工序`
+      return `中标确认：指派 ${mid} 于第 ${Number(p.start_time).toFixed(1)}~${Number(p.end_time).toFixed(1)} 分执行${workers}`
     }
-    return `中标确认：指派 ${mid} 承接本工序任务`
+    return `中标确认：指派 ${mid} 承接本工序任务${workers}`
   }
   if (t === 'REJECT') {
     const mid = p.machine_id ? `${p.machine_id} ` : ''
-    return `通知落选：综合更优方案已选其他设备，感谢 ${mid}参与竞标`
+    return `通知落选：综合更优方案已选 ${p.winner_machine_id || '其他设备'}，感谢 ${mid}参与竞标`
   }
   if (t === 'INFORM') {
     return `全线广播：调度方案 ${p.schedule_id || ''} 已生成，共下发 ${p.task_count ?? ''} 道工序任务`
   }
   if (t === 'FAILURE') {
+    if (p.event_type === 'MACHINE_FAILURE') {
+      return `异常告警：${p.machine_id} 故障停机 [${p.down_start}~${p.down_end} 分]，波及 ${p.affected_count ?? 0} 道工序，请求重调度`
+    }
+    if (p.event_type === 'MATERIAL_SHORTAGE') {
+      return `异常告警：物料 ${p.material_id} 突发短缺 ${p.shortage_qty}，预计第 ${p.restock_time} 分补货 ${p.restock_qty}，请求重调度`
+    }
     return `异常告警：${p.reason || p.detail || '执行受阻，请求重调度'}`
   }
   return JSON.stringify(p)
