@@ -104,16 +104,19 @@ class AgentEventRepository:
         message_type: MessageType | None = None,
         limit: int = 200,
     ) -> list[AgentMessageSchema]:
-        """按写入先后顺序检索 Agent 协商日志，支持按关联任务与消息类型（CFP/PROPOSE/ACCEPT 等）筛选。
+        """按时间先后正序返回最近 `limit` 条 Agent 协商日志，支持按关联任务与消息类型筛选。
 
+        【为什么先按 id DESC 截断再正序反转？】
+        多轮排程后会累计几百条合同网报文，若直接 `ORDER BY id ASC LIMIT N` 会只拿最早一轮的旧记录，
+        导致最新一轮的中标（ACCEPT）、广播（INFORM）和突发故障告警（FAILURE）被截断在 `limit` 之外！
         【调用方】`GET /api/v1/simulation/overview`、前端多智能体协同中心时间线。
         """
-        stmt = select(AgentMessageModel).order_by(AgentMessageModel.id.asc()).limit(limit)
+        stmt = select(AgentMessageModel).order_by(AgentMessageModel.id.desc())
         if task_id is not None:
             stmt = stmt.where(AgentMessageModel.task_id == task_id)
         if message_type is not None:
             stmt = stmt.where(AgentMessageModel.message_type == message_type.value)
-        rows = db.scalars(stmt).all()
+        rows = list(reversed(db.scalars(stmt.limit(limit)).all()))
         return [AgentEventRepository._to_message_schema(r) for r in rows]
 
     @staticmethod

@@ -172,5 +172,11 @@ def test_negotiate_and_optimize_contract_net(benchmark_case):
     assert MessageType.PROPOSE.value in types
     assert MessageType.ACCEPT.value in types
     assert MessageType.INFORM.value in types
+    # 校验四类 Agent 均已产生真实协商轨迹（订单提报 + 物料核查 + 设备招标报价）
+    senders = {m.sender for m in messages}
+    assert any(s.startswith("AGENT_ORDER_") for s in senders)
+    assert "AGENT_MATERIAL" in senders
+    assert any(s.startswith("AGENT_DEVICE_") for s in senders)
+    assert "AGENT_SCHEDULER" in senders
     # 每个任务都会给兼容设备发 CFP 与 PROPOSE，消息总量应正向增长
     assert len(messages) >= len(tasks) * 2
