@@ -62,8 +62,8 @@
       </div>
     </div>
 
-    <!-- 产线甘特图 -->
-    <div class="t21-card" style="margin-bottom: 16px">
+    <!-- 产线甘特图（未注入扰动或正在预览 Pareto 点时显示单图；注入扰动后直接展示前后对比双图，避免上下重复） -->
+    <div v-if="!store.lastComparison || store.activeParetoPointId" class="t21-card" style="margin-bottom: 16px">
       <div class="t21-section-title">
         <span>
           产线调度甘特图（方案 {{ store.currentSchedule?.schedule_id || '未生成' }}
@@ -88,6 +88,14 @@
       />
     </div>
 
+    <!-- 重调度前后对比面板（含前/后双甘特图与变动高亮） -->
+    <RescheduleDiffPanel
+      :comparison="store.lastComparison"
+      :machines="store.simulationState.machines"
+      :current-time="store.simulationState.simulation_time"
+      style="margin-top: 0; margin-bottom: 16px"
+    />
+
     <!-- 帕累托多目标前沿交互图 -->
     <div v-if="store.currentSchedule?.pareto_front?.length" class="t21-card">
       <div class="t21-section-title">
@@ -100,9 +108,6 @@
         @select-point="handleSelectPareto"
       />
     </div>
-
-    <!-- 重调度前后对比面板 -->
-    <RescheduleDiffPanel :comparison="store.lastComparison" />
 
     <!-- 现场实时扰动参数注入弹窗 -->
     <el-dialog v-model="disturbDialogVisible" :title="`实时注入扰动：${disturbTitle}`" width="460px">
