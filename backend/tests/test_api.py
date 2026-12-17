@@ -63,6 +63,21 @@ def api_client(benchmark_case: BenchmarkCaseSchema, monkeypatch: pytest.MonkeyPa
         mem_engine.dispose()
 
 
+def test_health_endpoint_contract(api_client: TestClient) -> None:
+    """校验独立 app/api/health.py 路由：返回结构、数据库方言与表数量与内联实现保持一致。"""
+    health_resp = api_client.get("/api/v1/health")
+    assert health_resp.status_code == 200
+    body = health_resp.json()
+    assert body["code"] == 0
+    assert body["message"] == "success"
+    assert body["data"]["status"] == "ok"
+    assert body["data"]["database_dialect"] == "sqlite"
+    assert body["data"]["table_count"] == 15
+
+    mounted = set(api_client.get("/").json()["data"]["mounted_routers"])
+    assert "health" in mounted
+
+
 def test_simulation_lifecycle_and_overview(api_client: TestClient) -> None:
     state_resp = api_client.get("/api/v1/simulation/state")
     assert state_resp.status_code == 200
@@ -206,7 +221,7 @@ def test_member_c_routes_and_all_routers_mounted(api_client: TestClient) -> None
     root_resp = api_client.get("/")
     assert root_resp.status_code == 200
     mounted = set(root_resp.json()["data"]["mounted_routers"])
-    assert {"agents", "events", "experiments", "machines", "orders", "scheduling", "simulation"}.issubset(mounted)
+    assert {"agents", "events", "experiments", "health", "machines", "orders", "scheduling", "simulation"}.issubset(mounted)
 
     orders_resp = api_client.get("/api/v1/orders")
     assert orders_resp.status_code == 200
@@ -232,7 +247,7 @@ def test_member_c_routes_and_all_routers_mounted(api_client: TestClient) -> None
     run_resp = api_client.post("/api/v1/scheduling/run", json={"algorithm": "GA_CONTRACT_NET", "seed": 42})
     assert run_resp.status_code == 200
 
-    msg_resp = api_client.get("/api/v1/agents/messages")
+    msg_resp = api_client.get("/api/v1/agents/messages", params={"limit": 1000})
     assert msg_resp.status_code == 200
     messages = msg_resp.json()["data"]
     msg_types = {m["message_type"] for m in messages}

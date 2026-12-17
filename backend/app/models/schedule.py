@@ -53,9 +53,9 @@ class ProductionTaskModel(TimestampMixin, Base):
     setup_time: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     # 纯加工工时（分钟，不包含 setup_time）
     processing_time: Mapped[float] = mapped_column(Float, nullable=False)
-    # 计划加工开始仿真时刻（分钟，未排产前为 NULL；注意设备实际占用起点是 start_time - setup_time）
+    # 计划加工开始仿真时刻（分钟，未排产前为 NULL；含换型，设备从该时刻起先换型再加工）
     start_time: Mapped[float | None] = mapped_column(Float, nullable=True)
-    # 计划加工完成仿真时刻（分钟，等于 start_time + processing_time）
+    # 计划加工完成仿真时刻（分钟，等于 start_time + setup_time + processing_time）
     end_time: Mapped[float | None] = mapped_column(Float, nullable=True)
     # 当前任务状态（WAITING / SCHEDULED / RUNNING / COMPLETED / INTERRUPTED 等）
     status: Mapped[str] = mapped_column(String(32), default=TaskStatus.WAITING.value, nullable=False)
@@ -114,7 +114,7 @@ class ScheduleDetailModel(TimestampMixin, Base):
     worker_ids_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
     # 在该版方案中产生的换模耗时（分钟）
     setup_time: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
-    # 在该版方案中的计划开工时刻（分钟）
+    # 在该版方案中的计划开工时刻（分钟，含换型的总起点）
     start_time: Mapped[float] = mapped_column(Float, nullable=False)
-    # 在该版方案中的计划完工时刻（分钟）
+    # 在该版方案中的计划完工时刻（分钟，= start_time + setup_time + processing_time）
     end_time: Mapped[float] = mapped_column(Float, nullable=False)

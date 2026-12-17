@@ -20,17 +20,15 @@ import importlib
 import importlib.util
 import logging
 from pathlib import Path
-from fastapi import APIRouter, Depends, FastAPI, Request
+from fastapi import APIRouter, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy import inspect, text
-from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.core.config import get_settings
 from app.core.exceptions import AppError
-from app.database.session import get_db, init_db
+from app.database.session import init_db
 from app.schemas import ApiResponse
 
 logger = logging.getLogger("t21.app")
@@ -265,30 +263,6 @@ def create_app(frontend_dist_dir: Path | None = None) -> FastAPI:
                 "mounted_routers": sorted(mounted),
             },
         )
-
-    # 步骤 5：若尚未独立编写 app/api/health.py，则自动启用内置 /api/v1/health 数据库探活端点
-    if "health" not in mounted:
-        @app.get("/api/v1/health", response_model=ApiResponse[dict], tags=["health"])
-        def health_check(db: Session = Depends(get_db)) -> ApiResponse[dict]:
-            """系统健康检查接口：执行 `SELECT 1` 验证数据库连通性，并统计当前已创建的业务表数量（预期 15 张）。
-
-            【高频技术坑 — 为什么写 `inspect(db.connection())` 而不是 `inspect(engine)`？】
-            在 pytest 使用 `TestClient` 测内存 SQLite（`sqlite:///:memory:` + `StaticPool`）时，测试会覆写 `get_db` 依赖；
-            如果这里写死去检查全局默认 `engine`，查到的将是空库或者磁盘库！改为检查注入进来的 `db.connection()`，
-            就能同时完美适配生产真实库和测试覆盖的内存隔离库。
-            """
-            db.execute(text("SELECT 1"))
-            conn = db.connection()
-            table_names = inspect(conn).get_table_names()
-            return ApiResponse(
-                code=0,
-                message="success",
-                data={
-                    "status": "ok",
-                    "database_dialect": conn.dialect.name,
-                    "table_count": len(table_names),
-                },
-            )
 
     return app
 

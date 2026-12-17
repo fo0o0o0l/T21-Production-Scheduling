@@ -97,7 +97,7 @@
 │   │   ├── algorithms/           # FIFO、启发式、GA/NSGA-II、十项约束断言、动态重调度
 │   │   ├── services/             # 业务编排层
 │   │   └── experiments/          # 批量对照实验与绩效指标统计
-│   └── tests/                    # pytest 单元测试与端到端集成测试（52 项）
+│   └── tests/                    # pytest 单元测试与端到端集成测试（55 项）
 ├── frontend/
 │   ├── dist/                     # Vite 生产构建产物（由后端 8000 端口直接托管）
 │   └── src/                      # Vue 3 + Element Plus + ECharts 前端源码
@@ -148,7 +148,7 @@
    cd backend
    pytest -v
    ```
-   当前测试套件涵盖仿真、多智能体合同网、算法/十项约束、批量实验、REST/WebSocket、单端口托管、一键恢复初始数据与跨盘符打包，共计 **52 项**。
+   当前测试套件涵盖仿真、多智能体合同网、算法/十项约束、批量实验、REST/WebSocket、单端口托管、一键恢复初始数据与跨盘符打包，共计 **55 项**。
 
 ---
 

@@ -70,5 +70,5 @@ class ChangeoverRuleModel(TimestampMixin, Base):
     from_product: Mapped[str] = mapped_column(String(32), nullable=False)
     # 机台接下来准备加工的产品型号
     to_product: Mapped[str] = mapped_column(String(32), nullable=False)
-    # 换模切换所需耗时（单位：仿真分钟），排程时必须计入机器占用时段 [start_time - setup_time, end_time]
+    # 换模切换所需耗时（单位：仿真分钟），排程时必须计入机器占用时段 [start_time, end_time]（start_time 已含换型）
     setup_time: Mapped[float] = mapped_column(Float, nullable=False)
