@@ -96,6 +96,17 @@ class MessageType(str, Enum):
     FAILURE = "FAILURE"
 
 
+class FailureType(str, Enum):
+    """`FAILURE` 告警报文覆盖的故障类别枚举。
+
+    【给谁用】`FailureAlertPayloadSchema`、Agent 故障/缺料告警报文与前端协商时间线高亮。
+    【取值范围】与 `EventType` 的设备故障、物料短缺两类扰动保持一致，便于告警与事件互相追溯。
+    """
+
+    MACHINE_FAILURE = "MACHINE_FAILURE"        # 设备故障停机告警
+    MATERIAL_SHORTAGE = "MATERIAL_SHORTAGE"    # 物料短缺/缺料告警
+
+
 class AlgorithmType(str, Enum):
     """调度优化算法标识枚举。
 

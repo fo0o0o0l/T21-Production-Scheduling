@@ -657,6 +657,12 @@ class RuntimeBridge:
         schedule = _normalize_task_ids(schedule)
         _assert_task_time_contract(schedule.tasks)
         schedule = schedule.model_copy(update={"schedule_id": self._next_schedule_id()})
+        # 把本轮全部合同网报文关联到刚分配的唯一调度轮次，供按 schedule_id 分组追溯
+        if negotiation_logs:
+            negotiation_logs = [
+                msg.model_copy(update={"schedule_id": schedule.schedule_id})
+                for msg in negotiation_logs
+            ]
         assert_schedule_valid(schedule, resources, merged_orders)
         assert schedule.assert_passed and len(schedule.violations) == 0, (
             f"调度方案违反硬约束: {[v.detail for v in schedule.violations]}"

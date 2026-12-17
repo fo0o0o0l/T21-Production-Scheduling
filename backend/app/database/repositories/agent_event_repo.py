@@ -28,6 +28,7 @@ class AgentEventRepository:
             sender=row.sender,
             receiver=row.receiver,
             message_type=MessageType(row.message_type),
+            schedule_id=row.schedule_id,
             task_id=row.task_id,
             payload=json.loads(row.payload_json or "{}"),
             simulation_time=row.simulation_time,
@@ -51,12 +52,15 @@ class AgentEventRepository:
                 sender=message.sender,
                 receiver=message.receiver,
                 message_type=message.message_type.value,
+                schedule_id=message.schedule_id,
                 task_id=message.task_id,
                 payload_json=payload_str,
                 simulation_time=message.simulation_time,
             )
             db.add(row)
         else:
+            row.schedule_id = message.schedule_id
+            row.task_id = message.task_id
             row.payload_json = payload_str
             row.simulation_time = message.simulation_time
         # 步骤 3：提交事务并回读返回标准 Schema
@@ -86,12 +90,15 @@ class AgentEventRepository:
                         sender=msg.sender,
                         receiver=msg.receiver,
                         message_type=msg.message_type.value,
+                        schedule_id=msg.schedule_id,
                         task_id=msg.task_id,
                         payload_json=payload_str,
                         simulation_time=msg.simulation_time,
                     )
                 )
             else:
+                row.schedule_id = msg.schedule_id
+                row.task_id = msg.task_id
                 row.payload_json = payload_str
                 row.simulation_time = msg.simulation_time
         db.commit()

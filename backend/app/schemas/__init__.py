@@ -13,8 +13,11 @@ from app.schemas.agent import (
     AgentContextSchema,
     AgentMessageSchema,
     AgentStatusSchema,
+    BidAwardSchema,
     BidProposalSchema,
+    FailureAlertPayloadSchema,
     MaterialCheckResultSchema,
+    TaskBidTraceSchema,
 )
 from app.schemas.common import ApiResponse, ChangeoverRuleSchema, TimeWindowSchema
 from app.schemas.event import (
@@ -43,7 +46,7 @@ from app.schemas.schedule import (
 )
 from app.schemas.worker import WorkerSchema
 
-# 对外公开的全部 33 个核心 Pydantic 契约模型
+# 对外公开的全部 36 个核心 Pydantic 契约模型
 __all__ = [
     "ApiResponse",
     "TimeWindowSchema",
@@ -63,7 +66,10 @@ __all__ = [
     "EventInjectionResultSchema",
     "AgentMessageSchema",
     "AgentStatusSchema",
+    "FailureAlertPayloadSchema",
     "BidProposalSchema",
+    "BidAwardSchema",
+    "TaskBidTraceSchema",
     "MaterialCheckResultSchema",
     "AgentContextSchema",
     "TaskSchema",

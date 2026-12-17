@@ -26,6 +26,8 @@ class AgentMessageModel(TimestampMixin, Base):
     receiver: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
     # 合同网协议原语（CFP / PROPOSE / ACCEPT / REJECT / INFORM / FAILURE）
     message_type: Mapped[str] = mapped_column(String(32), index=True, nullable=False)
+    # 所属调度轮次 ID（对应 schedule_plans.schedule_id；同一轮 CFP/PROPOSE/ACCEPT 报文共享该值）
+    schedule_id: Mapped[str | None] = mapped_column(String(32), index=True, nullable=True)
     # 关联的任务编号（如 `O001-S1`；全局通知类消息可为 NULL）
     task_id: Mapped[str | None] = mapped_column(String(32), index=True, nullable=True)
     # 协商上下文载荷 JSON（包含报价的预计完工时间、换模代价或拒标理由等细节）
