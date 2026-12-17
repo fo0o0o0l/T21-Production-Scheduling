@@ -4,9 +4,14 @@
   <div>
     <!-- 顶部对照实验触发栏 -->
     <div class="t21-card" style="margin-bottom: 16px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px">
-      <div style="display: flex; align-items: center; gap: 10px">
-        <span style="font-weight: 700">对照实验控制台</span>
-        <el-tag type="info">先到先排基准 vs 智能协同调度（同条件公平对比）</el-tag>
+      <div style="display: flex; flex-direction: column; gap: 4px">
+        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
+          <span style="font-weight: 700">对照实验控制台</span>
+          <el-tag type="info">离线批量对照实验室（独立于实时仿真运行）</el-tag>
+        </div>
+        <span style="font-size: 12px; color: #64748b">
+          说明：本页使用独立场景副本批量对比 FIFO 与智能协同算法性能，不随监控页实时仿真时钟联动，也不会干扰当前产线推演进度。
+        </span>
       </div>
       <div style="display: flex; gap: 8px">
         <el-button type="primary" :loading="store.loading" @click="handleRunExperiments">运行对比实验并入库</el-button>

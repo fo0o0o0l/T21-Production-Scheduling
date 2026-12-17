@@ -22,6 +22,42 @@ function clearAutoStepTimer() {
   autoStepping = false
 }
 
+// 随仿真推进或 WS 推送同步更新四类 Agent 活跃时钟、设备状态与中枢进度摘要
+function syncAgentStatusesFromState(store, nextState) {
+  if (!nextState || !Array.isArray(store.agentStatuses) || !store.agentStatuses.length) return
+  const now = Number(nextState.simulation_time || 0)
+  const machineMap = new Map((nextState.machines || []).map((m) => [m.machine_id, m]))
+  const orderMap = new Map((nextState.orders || []).map((o) => [o.order_id, o]))
+  const tasks = nextState.tasks || []
+  const runningTasks = tasks.filter((t) => t.status === 'RUNNING')
+  const completedCount = tasks.filter((t) => t.status === 'COMPLETED').length
+
+  store.agentStatuses = store.agentStatuses.map((agent) => {
+    if (agent.role === 'SCHEDULER') {
+      return {
+        ...agent,
+        status: store.running || runningTasks.length ? 'ACTIVE' : 'IDLE',
+        last_active_time: now,
+        summary: `统筹 ${(nextState.orders || []).length} 个订单 · 在制 ${runningTasks.length} 道 · 已完工 ${completedCount}/${tasks.length} 道`
+      }
+    }
+    if (agent.role === 'MATERIAL') {
+      return { ...agent, last_active_time: now }
+    }
+    if (agent.role === 'DEVICE') {
+      const mid = agent.agent_id.replace('AGENT_DEVICE_', '')
+      const machine = machineMap.get(mid)
+      return machine ? { ...agent, status: machine.status, last_active_time: now } : { ...agent, last_active_time: now }
+    }
+    if (agent.role === 'ORDER') {
+      const oid = agent.agent_id.replace('AGENT_ORDER_', '')
+      const order = orderMap.get(oid)
+      return order ? { ...agent, status: order.status, last_active_time: now } : { ...agent, last_active_time: now }
+    }
+    return agent
+  })
+}
+
 function startAutoStepper(store) {
   clearAutoStepTimer()
   const cfg = SPEED_CONFIG[store.simSpeed] || SPEED_CONFIG[1]
@@ -31,6 +67,7 @@ function startAutoStepper(store) {
     try {
       const nextState = await t21Api.stepSimulation({ delta_minutes: cfg.stepMinutes })
       store.simulationState = nextState
+      syncAgentStatusesFromState(store, nextState)
       const tasks = nextState.tasks || []
       if (tasks.length > 0 && tasks.every((t) => t.status === 'COMPLETED')) {
         await store.stopSim()
@@ -88,6 +125,7 @@ export const useSystemStore = defineStore('system', {
         (frame) => {
           if (frame.type === 'state_update' && frame.data) {
             this.simulationState = frame.data
+            syncAgentStatusesFromState(this, frame.data)
           } else if (frame.type === 'disturbance_rescheduled' && frame.data) {
             this.lastComparison = frame.data
             this.currentSchedule = frame.data.after_schedule
@@ -169,6 +207,7 @@ export const useSystemStore = defineStore('system', {
           })
         }
         this.simulationState = await t21Api.stepSimulation({ delta_minutes: deltaMinutes })
+        syncAgentStatusesFromState(this, this.simulationState)
         await this.fetchOverview()
         return this.simulationState
       } catch (err) {
