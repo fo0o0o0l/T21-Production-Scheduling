@@ -7,8 +7,14 @@
       <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
         <span>多智能体协同实时工作流</span>
         <el-tag type="primary" effect="plain">共 {{ agents.length }} 个在线智能体</el-tag>
-        <el-tag v-if="currentSchedule" type="success" effect="light">
-          当前已生效方案：{{ currentSchedule.schedule_id }}（{{ (currentSchedule.tasks || []).length }} 道工序）
+        <el-tag :type="isLiveMode ? 'success' : 'info'" :effect="isLiveMode ? 'dark' : 'plain'">
+          当前时钟：{{ Number(simulationTime || 0).toFixed(1) }} 分
+        </el-tag>
+        <el-tag v-if="running" type="success" effect="light">
+          自动推演同步中 · 在制 {{ runningTasks.length }} 道
+        </el-tag>
+        <el-tag v-else-if="currentSchedule" type="success" effect="light">
+          生效方案：{{ currentSchedule.schedule_id }}（{{ (currentSchedule.tasks || []).length }} 道工序）
         </el-tag>
       </div>
       <div style="display: flex; gap: 8px; flex-wrap: wrap">
@@ -58,6 +64,9 @@
           </marker>
           <marker id="wf-arrow-warn" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
             <path d="M 0 1 L 10 5 L 0 9 z" fill="#dc2626" />
+          </marker>
+          <marker id="wf-arrow-live" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#059669" />
           </marker>
         </defs>
 
@@ -160,7 +169,9 @@
         <g transform="translate(385, 32)" class="node-group" :class="{ 'node-active': isNodeActive([1, 2, 3, 4, 5]) }" @click="selectStep(3)">
           <rect width="210" height="94" rx="12" class="node-box node-scheduler" />
           <text x="16" y="30" class="node-title">调度协调中枢</text>
-          <text x="16" y="52" class="node-sub">SchedulerAgent</text>
+          <text x="16" y="52" class="node-sub">
+            {{ isLiveMode || simulationTime > 0 ? `时钟 ${Number(simulationTime || 0).toFixed(1)} 分 · 在制 ${runningTasks.length} 道` : 'SchedulerAgent' }}
+          </text>
           <text x="16" y="74" class="node-tag">统筹招标、核料、择优与重排</text>
         </g>
 
@@ -182,21 +193,28 @@
           <text x="16" y="70" class="node-tag">结合标书全局寻优 + 10 项约束断言</text>
         </g>
 
-        <!-- 节点 5：产线设备代理群（含实时状态灯） -->
-        <g transform="translate(735, 32)" class="node-group" :class="{ 'node-active': isNodeActive([3, 4, 5]) }" @click="selectStep(3)">
-          <rect width="225" height="176" rx="12" class="node-box node-device" />
-          <text x="16" y="28" class="node-title">设备代理群（{{ machines.length }} 台）</text>
-          <text x="16" y="48" class="node-sub">DeviceAgent 自主竞标与故障上报</text>
-          <g v-for="(m, idx) in machines.slice(0, 8)" :key="m.machine_id" :transform="`translate(${16 + (idx % 2) * 100}, ${68 + Math.floor(idx / 2) * 25})`">
-            <circle cx="6" cy="-4" r="5" :fill="machineDotColor(m.status)" />
-            <text x="16" y="0" class="machine-mini">{{ m.machine_id }} {{ shortStatus(m.status) }}</text>
+        <!-- 节点 5：产线设备代理群（含实时状态灯与正在加工工序） -->
+        <g transform="translate(730, 32)" class="node-group" :class="{ 'node-active': isNodeActive([3, 4, 5]) }" @click="selectStep(3)">
+          <rect width="236" height="176" rx="12" class="node-box node-device" />
+          <text x="14" y="28" class="node-title">设备代理群（{{ machines.length }} 台）</text>
+          <text x="14" y="48" class="node-sub">DeviceAgent 竞标与实时执行</text>
+          <g v-for="(m, idx) in machines.slice(0, 8)" :key="m.machine_id" :transform="`translate(${14 + (idx % 2) * 112}, ${68 + Math.floor(idx / 2) * 25})`">
+            <circle cx="5" cy="-4" r="5" :fill="machineDotColor(m.status)" />
+            <text
+              x="14"
+              y="0"
+              class="machine-mini"
+              :fill="runningTaskByMachine[m.machine_id] ? '#047857' : '#1e293b'"
+            >
+              {{ m.machine_id }} {{ machineLabel(m) }}
+            </text>
           </g>
         </g>
       </svg>
     </div>
 
     <!-- 当前阶段通俗文字说明条 -->
-    <div class="stage-banner" :class="{ 'is-warn': activeStep === 5 && counts.failure > 0 }">
+    <div class="stage-banner" :class="{ 'is-warn': activeStep === 5 && counts.failure > 0, 'is-live': activeStep === 0 && isLiveMode }">
       <strong>{{ activeStepInfo.title }}：</strong>
       <span>{{ activeStepInfo.desc }}</span>
     </div>
@@ -211,6 +229,9 @@ const props = defineProps({
   messages: { type: Array, default: () => [] },
   machines: { type: Array, default: () => [] },
   currentSchedule: { type: Object, default: null },
+  running: { type: Boolean, default: false },
+  simulationTime: { type: Number, default: 0 },
+  tasks: { type: Array, default: () => [] },
   loading: { type: Boolean, default: false }
 })
 
@@ -221,6 +242,33 @@ const playing = ref(false)
 let playTimer = null
 
 const orderCount = computed(() => props.agents.filter((a) => a.role === 'ORDER').length)
+
+// 计算当前正在加工的工序与各设备对应的任务编号
+const runningTasks = computed(() => {
+  const list = props.tasks || []
+  const explicit = list.filter((t) => t.status === 'RUNNING')
+  if (explicit.length) return explicit
+  const now = Number(props.simulationTime || 0)
+  if (now <= 0) return []
+  return list.filter(
+    (t) => t.status !== 'COMPLETED' && t.start_time !== null && t.end_time !== null && t.start_time <= now && now < t.end_time
+  )
+})
+
+const completedCount = computed(() => (props.tasks || []).filter((t) => t.status === 'COMPLETED').length)
+
+const runningTaskByMachine = computed(() => {
+  const map = {}
+  for (const m of props.machines || []) {
+    if (m.current_task_id) map[m.machine_id] = m.current_task_id
+  }
+  for (const t of runningTasks.value) {
+    if (t.machine_id) map[t.machine_id] = t.task_id
+  }
+  return map
+})
+
+const isLiveMode = computed(() => props.running || runningTasks.value.length > 0)
 
 // 按协同阶段实时统计各类型报文条数
 const counts = computed(() => {
@@ -270,6 +318,21 @@ const stepItems = computed(() => [
 const activeStepInfo = computed(() => {
   const c = counts.value
   const total = (props.messages || []).length
+  if (activeStep.value === 0 && isLiveMode.value) {
+    const activePairs = Object.entries(runningTaskByMachine.value)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([mid, tid]) => `${mid}→${tid}`)
+    const taskTotal = (props.tasks || []).length
+    const activeText = activePairs.length
+      ? `正在加工：${activePairs.join('、')}`
+      : taskTotal > 0 && completedCount.value === taskTotal
+        ? '全线计划工序已全部完工'
+        : '各设备按计划等待下一道工序释放'
+    return {
+      title: `实时推演同步中（t = ${Number(props.simulationTime || 0).toFixed(1)} 分 · 已完工 ${completedCount.value}/${taskTotal} 道）`,
+      desc: activeText
+    }
+  }
   if (!total) {
     return {
       title: '等待发起协同排产',
@@ -345,15 +408,24 @@ function edgeClass(steps, isWarn = false) {
   const hit = activeStep.value !== 0 && steps.includes(activeStep.value)
   if (isWarn) return hit ? 'edge-line is-warn is-flow' : 'edge-line is-warn'
   if (hit) return 'edge-line is-active is-flow'
+  if (activeStep.value === 0 && props.running && steps.some((s) => [3, 4, 5].includes(s))) {
+    return 'edge-line is-live is-flow'
+  }
   return activeStep.value === 0 && (props.messages || []).length ? 'edge-line is-ready' : 'edge-line'
 }
 
 function edgeMarker(steps) {
-  return activeStep.value !== 0 && steps.includes(activeStep.value) ? 'url(#wf-arrow-active)' : 'url(#wf-arrow)'
+  if (activeStep.value !== 0 && steps.includes(activeStep.value)) return 'url(#wf-arrow-active)'
+  if (activeStep.value === 0 && props.running && steps.some((s) => [3, 4, 5].includes(s))) {
+    return 'url(#wf-arrow-live)'
+  }
+  return 'url(#wf-arrow)'
 }
 
 function pillBg(steps) {
-  return activeStep.value !== 0 && steps.includes(activeStep.value) ? '#eff6ff' : '#ffffff'
+  if (activeStep.value !== 0 && steps.includes(activeStep.value)) return '#eff6ff'
+  if (activeStep.value === 0 && props.running && steps.some((s) => [3, 4, 5].includes(s))) return '#ecfdf5'
+  return '#ffffff'
 }
 
 function machineDotColor(status) {
@@ -362,10 +434,12 @@ function machineDotColor(status) {
   return '#2563eb'
 }
 
-function shortStatus(status) {
-  if (status === 'BUSY') return '加工中'
-  if (status === 'DOWN') return '故障'
-  if (status === 'MAINTENANCE') return '维护'
+function machineLabel(machine) {
+  const tid = runningTaskByMachine.value[machine.machine_id]
+  if (tid) return tid
+  if (machine.status === 'BUSY') return '加工中'
+  if (machine.status === 'DOWN') return '故障'
+  if (machine.status === 'MAINTENANCE') return '维护'
   return '空闲'
 }
 
@@ -480,6 +554,12 @@ onBeforeUnmount(() => stopPlayback())
   opacity: 1;
 }
 
+.edge-line.is-live {
+  stroke: #059669;
+  stroke-width: 2.8;
+  opacity: 1;
+}
+
 .edge-line.is-warn {
   stroke: #dc2626;
   stroke-width: 2.5;
@@ -576,5 +656,11 @@ onBeforeUnmount(() => stopPlayback())
   background: #fef2f2;
   border-color: #fecaca;
   color: #991b1b;
+}
+
+.stage-banner.is-live {
+  background: #ecfdf5;
+  border-color: #a7f3d0;
+  color: #065f46;
 }
 </style>

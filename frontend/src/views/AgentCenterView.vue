@@ -8,6 +8,9 @@
       :messages="store.agentMessages"
       :machines="store.simulationState.machines"
       :current-schedule="store.currentSchedule"
+      :running="store.running"
+      :simulation-time="store.simulationState.simulation_time"
+      :tasks="store.simulationState.tasks"
       :loading="store.loading"
       @run-negotiation="handleRunNegotiation"
     />
