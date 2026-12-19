@@ -1,6 +1,8 @@
 @echo off
 setlocal enabledelayedexpansion
 chcp 65001 >nul
+set "PYTHONUTF8=1"
+set "PYTHONIOENCODING=utf-8"
 title T21 数字孪生驱动的产线多智能体调度系统
 
 set "PROJECT_ROOT=%~dp0"
@@ -18,24 +20,23 @@ echo.
 :: 1. 检查或自动创建 Python 虚拟环境
 if not exist "%VENV_PYTHON%" (
     echo [1/4] 未检测到虚拟环境 .venv，正在查找本机 Python...
-    set "SYS_PYTHON="
-    for /f "delims=" %%i in ('python -c "import sys; print(sys.executable)" 2^>nul') do (
-        if not defined SYS_PYTHON set "SYS_PYTHON=%%i"
+    set "PY_CMD="
+    python -c "import sys; sys.exit(0)" >nul 2>&1
+    if !errorlevel! equ 0 (
+        set "PY_CMD=python"
+    ) else (
+        py -3 -c "import sys; sys.exit(0)" >nul 2>&1
+        if !errorlevel! equ 0 set "PY_CMD=py -3"
     )
-    if not defined SYS_PYTHON (
-        for /f "delims=" %%i in ('py -3 -c "import sys; print(sys.executable)" 2^>nul') do (
-            if not defined SYS_PYTHON set "SYS_PYTHON=%%i"
-        )
-    )
-    if not defined SYS_PYTHON (
+    if not defined PY_CMD (
         echo [错误] 未在本机找到可用的 Python。
         echo 请先安装 Python 3.12 或 3.13，安装时务必勾选 "Add python.exe to PATH"。
         echo.
         pause
         exit /b 1
     )
-    echo [1/4] 正在使用 "!SYS_PYTHON!" 创建虚拟环境 .venv...
-    "!SYS_PYTHON!" -m venv "%PROJECT_ROOT%\.venv"
+    echo [1/4] 正在使用 "!PY_CMD!" 创建虚拟环境 .venv...
+    !PY_CMD! -m venv "%PROJECT_ROOT%\.venv"
     if !errorlevel! neq 0 (
         echo [错误] 创建虚拟环境失败，请检查 Python 安装是否完整。
         pause
