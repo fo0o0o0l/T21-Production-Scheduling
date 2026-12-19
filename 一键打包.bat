@@ -1,6 +1,8 @@
 @echo off
 setlocal enabledelayedexpansion
 chcp 65001 >nul
+set "PYTHONUTF8=1"
+set "PYTHONIOENCODING=utf-8"
 title T21 交付包一键压缩工具
 
 set "PROJECT_ROOT=%~dp0"
@@ -28,35 +30,33 @@ shift
 goto parse_args
 :args_done
 
-:: 动态定位可用 Python（优先使用项目 .venv，若无则回退本机 python / py -3）
-set "PY_EXE="
-if exist "%PROJECT_ROOT%\.venv\Scripts\python.exe" (
-    set "PY_EXE=%PROJECT_ROOT%\.venv\Scripts\python.exe"
-)
-if not defined PY_EXE (
-    for /f "delims=" %%i in ('python -c "import sys; print(sys.executable)" 2^>nul') do (
-        if not defined PY_EXE set "PY_EXE=%%i"
-    )
-)
-if not defined PY_EXE (
-    for /f "delims=" %%i in ('py -3 -c "import sys; print(sys.executable)" 2^>nul') do (
-        if not defined PY_EXE set "PY_EXE=%%i"
-    )
-)
-if not defined PY_EXE (
-    echo [错误] 未检测到可用的 Python 解释器，请先安装 Python 3.12/3.13。
-    if "!NEED_PAUSE!"=="1" pause
-    exit /b 1
-)
-
 if not exist "%PACK_SCRIPT%" (
     echo [错误] 未找到打包脚本: "%PACK_SCRIPT%"
     if "!NEED_PAUSE!"=="1" pause
     exit /b 1
 )
 
-"!PY_EXE!" "%PACK_SCRIPT%" !FORWARD_ARGS!
-set "PACK_EXIT=!errorlevel!"
+:: 动态定位可用 Python（优先使用项目 .venv，直接调用避免中文安装路径经管道乱码）
+if exist "%PROJECT_ROOT%\.venv\Scripts\python.exe" (
+    "%PROJECT_ROOT%\.venv\Scripts\python.exe" "%PACK_SCRIPT%" !FORWARD_ARGS!
+    set "PACK_EXIT=!errorlevel!"
+) else (
+    set "PY_CMD="
+    python -c "import sys; sys.exit(0)" >nul 2>&1
+    if !errorlevel! equ 0 (
+        set "PY_CMD=python"
+    ) else (
+        py -3 -c "import sys; sys.exit(0)" >nul 2>&1
+        if !errorlevel! equ 0 set "PY_CMD=py -3"
+    )
+    if not defined PY_CMD (
+        echo [错误] 未检测到可用的 Python 解释器，请先安装 Python 3.12/3.13。
+        if "!NEED_PAUSE!"=="1" pause
+        exit /b 1
+    )
+    !PY_CMD! "%PACK_SCRIPT%" !FORWARD_ARGS!
+    set "PACK_EXIT=!errorlevel!"
+)
 
 if !PACK_EXIT! neq 0 (
     echo.
